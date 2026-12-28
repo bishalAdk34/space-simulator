@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<link rel="icon" href="data:,">
+<title>Solar flight</title>
+<style>
+  :root { --ink: #e2dccb; --amber: #e0a03c; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .hud { position: fixed; left: 0; top: 0; pointer-events: none; opacity: 0; transition: opacity 0.6s; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 5px #000, 0 0 9px #000; font-variant-numeric: tabular-nums; }
+  #target { --s: 24px; color: var(--amber); white-space: nowrap; }
+  #target::before { content: ""; position: absolute; width: var(--s); height: var(--s); left: calc(var(--s) / -2); top: calc(var(--s) / -2); box-sizing: border-box;
+    --c: var(--amber); background: linear-gradient(var(--c) 0 0) 0 0, linear-gradient(var(--c) 0 0) 0 0, linear-gradient(var(--c) 0 0) 100% 0, linear-gradient(var(--c) 0 0) 100% 0, linear-gradient(var(--c) 0 0) 0 100%, linear-gradient(var(--c) 0 0) 0 100%, linear-gradient(var(--c) 0 0) 100% 100%, linear-gradient(var(--c) 0 0) 100% 100%;
+    background-size: 7px 1.5px, 1.5px 7px; background-repeat: no-repeat; }
+  #target.off::before { background: var(--amber); border-radius: 50%; width: 6px; height: 6px; left: -3px; top: -3px; }
+  #target > div { position: absolute; left: calc(var(--s) / 2 + 8px); top: -20px; }
+  #target.left > div { left: auto; right: calc(var(--s) / 2 + 8px); text-align: right; }
+  #target-far { color: var(--ink); font-size: 13px; }
+  #path::before { content: ""; position: absolute; width: 11px; height: 11px; left: -7px; top: -7px; border: 1.5px solid var(--ink); border-radius: 50%; }
+  #path::after { content: ""; position: absolute; width: 27px; height: 1.5px; left: -13px; top: -0.5px; background: linear-gradient(90deg, var(--ink) 7px, transparent 7px 20px, var(--ink) 20px); }
+  #steer::before { content: ""; position: absolute; width: 8px; height: 8px; left: -4px; top: -4px; border-radius: 50%; background: var(--amber); }
+  #message, #prompt, #line { left: 50%; transform: translateX(-50%); white-space: pre; text-align: center; }
+  #message, #prompt { top: 64.6%; } #prompt { opacity: 1; } /* on the dark edge above the instruments */ #line { top: auto; bottom: 26px; font-size: 16px; }
+  #known { left: 50%; top: 34px; transform: translateX(-50%); width: min(620px, 80vw); text-align: center; text-wrap: balance; font-size: 14px; }
+  #prompt b, #help b { color: var(--amber); font-weight: 600; }
+  .panel { position: fixed; background: #0d0c0a; border: 1px solid #4a4334; color: var(--ink); box-sizing: border-box; }
+  .panel[hidden] { display: none; }
+  #list { right: 40px; top: 8%; width: 330px; padding: 8px 0; max-height: 84%; overflow: auto; }
+  #list button { display: flex; justify-content: space-between; width: 100%; padding: 6px 18px; background: none; border: 0; color: var(--ink); font: inherit; cursor: pointer; text-align: left; }
+  #list button span { color: #a39a83; font-variant-numeric: tabular-nums; }
+  #list button:hover, #list button:focus { background: #2b2112; color: var(--amber); outline: none; }
+  #help { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 22px 30px; display: grid; grid-template-columns: auto auto auto; gap: 4px 26px; max-width: 94vw; max-height: 92vh; overflow: auto; }
+  #help[hidden] { display: none; }
+  #help .head { color: #a39a83; }
+  #raid { left: 0; right: 0; top: 18px; text-align: center; white-space: pre; font-size: 15px; font-variant-numeric: tabular-nums; opacity: 0; } #raid.low { color: var(--amber); }
+  #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 1.4s; }
+  .panel h2 { font-size: 16px; font-weight: 600; color: var(--amber); margin: 0 0 8px; }
+  .panel .dim { color: #a39a83; } .panel p { margin: 0 0 10px; } .panel a { color: var(--ink); }
+  .panel :focus-visible { outline: 1px solid var(--amber); outline-offset: -1px; }
+  #log { left: 50%; top: 8%; transform: translateX(-50%); width: min(780px, 94vw); height: min(620px, 84vh); display: grid; grid-template-columns: 220px 1fr; }
+  #log[hidden] { display: none; }
+  #log nav { overflow: auto; padding: 16px 0; border-right: 1px solid #4a4334; } #log nav h2 { padding: 0 18px; }
+  #log nav button { display: block; width: 100%; padding: 3px 18px; background: none; border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+  #log nav button:hover, #log nav [aria-current] { background: #2b2112; color: var(--amber); } #log nav .blank { color: #756d5a; background: none; cursor: default; }
+  #log article { overflow: auto; padding: 16px 28px; } #log dl { display: grid; grid-template-columns: 120px 1fr; gap: 6px 16px; margin: 14px 0 18px; } #log dt { color: #a39a83; } #log dd { margin: 0; font-variant-numeric: tabular-nums; } #log .from { margin-top: 18px; font-size: 13px; }
+  #log table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; } #log th { text-align: left; font-weight: 400; color: #a39a83; } #log th, #log td { padding: 4px 12px 4px 0; } #log .best { color: var(--amber); }
+  #guide { left: 0; right: 0; top: 48px; text-align: center; font-size: 16px; }
+  #settings { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(480px, 92vw); padding: 18px 28px 10px; }
+  #settings .row { display: flex; justify-content: space-between; align-items: center; margin: 10px 0; } #settings .row > span:last-child { display: flex; gap: 6px; }
+  #settings button { background: #1a1610; border: 1px solid #4a4334; color: var(--ink); font: inherit; padding: 5px 13px; cursor: pointer; } #settings button:hover, #settings [aria-pressed=true] { color: var(--amber); border-color: var(--amber); }
+  #credits { left: 50%; top: 6%; transform: translateX(-50%); width: min(760px, 92vw); max-height: 88%; overflow: auto; padding: 10px 30px 22px; }
+  #credits h2 { font-size: 16px; font-weight: 600; color: var(--amber); margin: 16px 0 4px; } #credits p { margin: 0 0 8px; overflow-wrap: anywhere; } #credits a { color: var(--ink); }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<div id="target" class="hud"><div><div id="target-name"></div><div id="target-far"></div></div></div>
+<div id="fade"></div>
+<div id="path" class="hud"></div>
+<div id="steer" class="hud"></div>
+<div id="line" class="hud"></div>
+<div id="raid" class="hud"></div>
+<div id="guide" class="hud"></div>
+<div id="message" class="hud"></div>
+<div id="known" class="hud"></div>
+<div id="prompt" class="hud"></div>
+<div id="list" class="panel" hidden></div>
+<div id="help" class="panel" hidden>
+  <span class="head">Action</span><span class="head">Keyboard and mouse</span><span class="head">Gamepad</span>
+  <span>Turn</span><b>drag, or arrows</b><b>right stick</b>
+  <span>Roll</span><b>Q E</b><b>LB RB</b>
+  <span>Ahead, back</span><b>W S</b><b>RT LT</b>
+  <span>Sideways, up, down</span><b>A D R F</b><b>left stick</b>
+  <span>Gentle touch</span><b>hold Shift</b><b></b>
+  <span>Look round</span><b>right-drag, or Alt-drag</b><b></b>
+  <span>Choose destination</span><b>Tab, or [ ]</b><b>left, right</b>
+  <span>Target what is ahead</span><b>T</b><b>press right stick</b>
+  <span>Go there, or stop going</span><b>G</b><b>A</b>
+  <span>Cruise drive</span><b>C</b><b>X</b>
+  <span>Jump to a star, with the nose on it</span><b>J</b><b></b>
+  <span>Scan from orbit, for the logbook</span><b>X</b><b>B</b>
+  <span>Logbook and trip scores</span><b>O</b><b></b>
+  <span>Shoot while travelling</span><b>hold Space or the mouse button</b><b>RB</b>
+  <span>Dodge while travelling</span><b>arrows, W A S D, or drag</b><b>either stick</b>
+  <span>Cruise lever</span><b>wheel</b><b>up, down</b>
+  <span>Flight assist</span><b>Z</b><b>Y</b>
+  <span>Next camera (five views)</span><b>V, back with Shift V</b><b>View</b>
+  <span>Cabin lamp</span><b>L</b><b>press left stick</b>
+  <span>Slower, faster time</span><b>, .</b><b></b>
+  <span>Sound</span><b>M</b><b></b>
+  <span>Settings, credits</span><b>P, K</b><b></b>
+  <span>Close</span><b>H or Esc</b><b>Menu or B</b>
+  <span>Test places (Mars 7, Jupiter 8, Saturn 9, Titan 0)</span><b>0 to 9</b><b></b>
+</div>
+<div id="credits" class="panel" hidden></div>
+<div id="log" class="panel" hidden></div>
+<div id="settings" class="panel" hidden></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

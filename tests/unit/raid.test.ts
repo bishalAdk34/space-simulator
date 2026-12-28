@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { LANE, Raid } from '../../src/game/raid';
+import { random } from '../../src/ship/material';
+
+const GO = { travelling: true, open: true }, STILL = { x: 0, y: 0 };
+type Pilot = (r: Raid) => { x: number; y: number };
+function trip(seed: number, seconds: number, fly: Pilot, dt = 1 / 60, fire = false) {
+  const r = new Raid(random(seed)), n = { rock: 0, bolt: 0, aliens: 0, fire: 0 };
+  for (let t = 0; t < seconds; t += dt) { r.update(dt, fly(r), GO, true, fire); for (const e of r.events.splice(0)) if (e in n) n[e as keyof typeof n]++; }
+  return { r, n };
+}
+/** Slides away from whatever is about to hit, as a player would. */
+const careful: Pilot = (r) => {
+  let x = -r.x * 0.01, y = -r.y * 0.01;
+  for (const o of [...r.rocks.map((k) => ({ ...k, s: k.size })), ...r.bolts.map((k) => ({ ...k, s: 0.5 }))]) {
+    const t = -o.z / o.vz; if (t < 0 || t > 1.6) continue;
+    const dx = r.x - (o.x + o.vx * t), dy = r.y - (o.y + o.vy * t), d = Math.hypot(dx, dy) || 1e-3, need = o.s + 5;
+    if (d < need) { const w = (need - d) / need / (0.2 + t); x += (dx / d) * w; y += (dy / d) * w; }
+  }
+  const l = Math.hypot(x, y); return l < 0.15 ? STILL : { x: x / l, y: y / l };
+};
+
+describe('raid', () => {
+  it('sitting still gets hit; dodging mostly does not', () => {
+    let still = 0, safe = 0;
+    for (let s = 1; s <= 8; s++) { const a = trip(s, 60, () => STILL).n, b = trip(s, 60, careful).n; still += a.rock + a.bolt; safe += b.rock + b.bolt; }
+    expect(still / 8).toBeGreaterThan(6); expect(safe / 8).toBeLessThan(3);
+  });
+  it('aliens come, shoot and leave', () => { const { r, n } = trip(3, 24, careful); expect(n.aliens).toBe(1); expect(n.fire).toBeGreaterThan(5); for (let i = 0; i < 1200; i++) r.update(1 / 60, STILL, { travelling: true, open: false }); expect(r.aliens).toHaveLength(0); });
+  it('stays in its lane and comes back to the middle after the trip', () => {
+    const { r } = trip(2, 5, () => ({ x: 1, y: 1 })); expect(r.x).toBe(LANE.x); expect(r.y).toBe(LANE.y);
+    for (let i = 0; i < 600; i++) r.update(1 / 60, STILL, { travelling: false, open: false }); expect(Math.hypot(r.x, r.y)).toBeLessThan(0.5); expect(r.power).toBe(0);
+  });
+  it('left, right, up and down go the right way', () => { expect(trip(1, 1, () => ({ x: 1, y: 0 })).r.x).toBeGreaterThan(5); expect(trip(1, 1, () => ({ x: -1, y: 0 })).r.x).toBeLessThan(-5); expect(trip(1, 1, () => ({ x: 0, y: 1 })).r.y).toBeGreaterThan(5); });
+  it('nothing fast slips through at a low frame rate', () => { const a = trip(5, 60, () => STILL, 1 / 60).n.rock, b = trip(5, 60, () => STILL, 1 / 12).n.rock; expect(b).toBeGreaterThan(a * 0.5); });
+  it('guns bring raiders down for a pilot who lines up, and not for one who never moves', () => {
+    const hunt: Pilot = (r) => { const a = r.aliens.find((k) => k.age > 1); if (!a) return careful(r); const x = (a.x - r.x) / 8, y = (a.y - r.y) / 8, l = Math.max(1, Math.hypot(x, y)); return { x: x / l, y: y / l }; };
+    let hits = 0, idle = 0; for (let s = 1; s <= 6; s++) { hits += trip(s, 60, hunt, 1 / 60, true).r.tally.raiders; idle += trip(s, 60, () => STILL, 1 / 60, true).r.tally.raiders; }
+    expect(hits / 6).toBeGreaterThan(2.5); expect(idle).toBeLessThan(hits * 0.8);
+  });
+  it('counts points', () => { const { r } = trip(4, 60, careful, 1 / 60, true), t = r.tally; expect(t.rocks).toBeGreaterThan(0); expect(t.score).toBe(t.raiders * 100 + t.rocks * 20 + t.dodged * 5); });
+  it('shots do not slip through at a low frame rate', () => { const a = trip(4, 60, careful, 1 / 60, true).r.tally.rocks, b = trip(4, 60, careful, 1 / 12, true).r.tally.rocks; expect(b).toBeGreaterThan(a * 0.4); });
+  it('guns overheat when held and cool again', () => { const { r } = trip(1, 3.5, () => STILL, 1 / 60, true); let hot = r.hot; for (let i = 0; i < 300 && !hot; i++) { r.update(1 / 60, STILL, GO, true, true); hot = r.hot; } expect(hot).toBe(true); for (let i = 0; i < 180; i++) r.update(1 / 60, STILL, GO); expect(r.hot).toBe(false); expect(r.heat).toBeLessThan(0.1); });
+  it('switched off there is nothing to dodge', () => { const r = new Raid(random(1)); for (let i = 0; i < 3000; i++) r.update(1 / 60, STILL, GO, false); expect(r.rocks.length + r.aliens.length + r.bolts.length).toBe(0); expect(r.power).toBeGreaterThan(0.99); });
+});
