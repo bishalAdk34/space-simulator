@@ -10,7 +10,7 @@ const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
 const errors = [];
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errors.push(m.text().slice(0, 600)); });
 page.on('pageerror', (e) => errors.push(String(e)));
-await page.goto('http://localhost:5178/?quality=high');
+await page.goto('http://localhost:5178/?quality=high&play');
 await page.waitForFunction(() => window.sim, null, { timeout: 40000 }).catch(async () => { console.log(await page.textContent('#message'), errors); process.exit(1); });
 await page.evaluate(() => {
   sim.run(false); sim.bare(true); document.querySelectorAll('.hud').forEach((e) => { e.style.display = 'none'; });

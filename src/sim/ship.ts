@@ -1,7 +1,8 @@
 import { Quaternion, Vector3 } from 'three';
-import { body, type BodyData } from '../data/bodies';
+import { BODIES, body, type BodyData } from '../data/bodies';
 import { add, angle, cross, dot, len, mul, sub, unit, type V3 } from '../math/vec';
 import type { BodyState } from './ephemeris';
+import { facing, level, levels, plant, rise, sink, standing, type Over, type Stand } from './landing';
 import { airDensity, bottomless, BREATH, drag, entryHeat, Hull, HULL_CAUTION, heatRadius, safeRadius, starHeat } from './hull';
 import { move, relative, at, type Position } from './position';
 import { AU_KM, C_KM_S } from './units';
@@ -25,6 +26,14 @@ export interface World {
   /** Radius the surface is measured from, and height of real ground below the ship above it, km. */
   radius(b: BodyData): number;
   ground(id: string): number;
+  /** Which way the ground below the ship faces, J2000 axes, where its slope is known. */
+  slope?(id: string): V3 | null;
+  /** The nearest ground flat enough to land on, as a direction from the centre in the body's own axes, where heights are known. */
+  flat?(id: string): V3 | null;
+  /** The nearest dry land, the same way, on a world with seas. */
+  dry?(id: string): V3 | null;
+  /** Height that its air counts from, where that is not the ground: hills stand up into the air. */
+  airFrom?(id: string): number;
 }
 
 // Thrusters, km/s^2. About 2 g ahead and just under 1 g on the other axes: strong, but of the order of real crewed craft.
@@ -63,8 +72,28 @@ export function influence(b: BodyData, states: Map<string, BodyState>): number {
   return len(sub(states.get(b.id)!.position, states.get(parent.id)!.position)) * Math.min(0.5, (b.gm / parent.gm) ** 0.4); // two like stars share the space between them
 }
 
-export type Pilot = { target: string; stage: 'align' | 'travel' | 'charge' | 'jump' } | null;
-export type Event = 'cruise on' | 'cruise off' | 'arrived' | 'contact' | 'too low' | 'taken over' | 'home' | 'charge' | 'jump' | 'jump over';
+export type Pilot = { target: string; stage: 'align' | 'travel' | 'charge' | 'jump' | /** Down to a low orbit on the drive, down to the ground on the engines, and back up. */ 'lower' | 'descend' | 'climb'; level?: boolean; /** Where it means to land, in the ground's axes, and how far off that is, km. */ site?: V3 | null; away?: number } | null;
+export type Event = 'cruise on' | 'cruise off' | 'arrived' | 'contact' | 'too low' | 'taken over' | 'home' | 'charge' | 'jump' | 'jump over' | 'landed' | 'floating' | 'lift off' | 'in orbit';
+/** Worlds the autopilot can land on, or float over where there is no ground: all but stars. */
+export const LANDABLE: ReadonlySet<string> = new Set(BODIES.filter((b) => b.kind !== 'star').map((b) => b.id));
+/** How near a world has to be for that, km above it. */
+export const landReach = (b: BodyData): number => 1.17 * arrivalHeight(b);
+/**
+ * Worlds with air too thick to fall through in minutes, or a pull the engines cannot hold. There the landing autopilot, and nobody else,
+ * keeps the drive running down to this height, km. Over the giants it is where the ship floats, held by the drive.
+ */
+const CARRY: Record<string, number> = { venus: 1.5, earth: 8, titan: 3, jupiter: 8, saturn: 8, uranus: 8, neptune: 8 };
+export const carried = (b: BodyData): boolean => b.id in CARRY;
+/** Height from which the drive takes a climbing ship up through such air, km. */
+const CATCH = 0.3;
+/** Highest crossing on the way to dry land, km. */
+const CROSSING = 400;
+/** Height at which a landing leaves the cruise drive for the engines, and where a take-off ends, km. */
+const lowOrbit = (b: BodyData): number => CARRY[b.id] ?? 1.3 * cruiseFloor(b);
+const climbTo = (b: BodyData): number => (HAS_AIR.has(b.id) ? arrivalHeight(b) : 0.06 * b.meanRadius);
+/** Hardest touch and steepest tilt that still count as a landing, km/s and cosine. */
+const SOFT = 0.008, UPRIGHT = Math.cos(Math.PI / 6);
+
 export type NoJump = 'close' | 'low' | 'blocked' | 'nose';
 
 interface Jump { target: string; from: Position; dir: V3; /** Where it ends, from the target. */ exit: V3; total: number; d0: number; d1: number; /** Highest speed, km/s. */ top: number; t: number }
@@ -87,11 +116,28 @@ export class Ship {
   lever = 1;
   cruiseSpeed = 0;
   pilot: Pilot = null;
+  /** Where a pilot flying by hand is bound. The ship lines up and starts cruise, then keeps to the course while the controls are let go. */
+  aim: string | null = null;
+  /** The pilot has steered off that course on purpose. */ private free = false;
+  private guided = false;
   private jump: Jump | null = null;
   private charging = 0;
   /** km/s while jumping. */ private jumpSpeed = 0;
   /** Holding still over the ground on thrusters. */
   hovering = false;
+  /** How far the pilot's eyes are above the ground when the ship stands on it, km. */
+  stands = 0.004;
+  /** Which way the ground faces, and the height of the eyes when the ship stands along it. */
+  private footing(b: BodyData, up: V3, w: World): { faces: V3; high: number } { const faces = w.slope?.(b.id) ?? up; return { faces, high: this.stands / Math.max(0.5, dot(faces, up)) }; }
+  /** Standing on the ground. */
+  private stand: Stand | null = null;
+  /** Body the ship stands on, if any. */
+  get landed(): string | null { return this.stand?.id ?? null; }
+  /** Held by the drive over a world without ground. */
+  get floating(): boolean { return !!this.stand && bottomless(body(this.stand.id)); }
+  private rocking = 0;
+  /** The autopilot is landing or taking off. */
+  get grounding(): boolean { const s = this.pilot?.stage; return s === 'lower' || s === 'descend' || s === 'climb'; }
   /** What the engines are doing now, 0 to 1. */
   out = { main: 0, side: 0, turn: 0 };
   /** Thrust felt by the pilot, km/s^2, ship axes. */
@@ -130,7 +176,7 @@ export class Ship {
 
   /** Sets the ship down somewhere new, on a circular orbit. */
   put(p: Position, w: World, towards?: V3): void {
-    this.position = p; this.cruising = false; this.pilot = null; this.jump = null; this.spin = [0, 0, 0]; this.cruiseSpeed = 0; this.hovering = false;
+    this.position = p; this.stand = null; this.cruising = false; this.pilot = this.aim = null; this.jump = null; this.spin = [0, 0, 0]; this.cruiseSpeed = 0; this.hovering = false;
     this.hull.reset(); this.air = 0; this.drag = [0, 0, 0]; this.felt = [0, 0, 0];
     this.survey(w, true);
     this.circularise(w, towards);
@@ -139,16 +185,44 @@ export class Ship {
   setCruise(on: boolean, w: World): boolean {
     if (on === this.cruising) return true;
     if (on) {
-      if (this.nearest.height < cruiseFloor(this.nearest.body)) { this.events.push({ kind: 'too low', value: cruiseFloor(this.nearest.body) }); return false; }
+      if (this.nearest.height < cruiseFloor(this.nearest.body) && !(this.grounding && carried(this.nearest.body))) { this.events.push({ kind: 'too low', value: cruiseFloor(this.nearest.body) }); return false; }
       this.cruiseSpeed = Math.max(0.05, len(this.velocity) * 0.2);
-    } else { this.circularise(w); this.cruiseSpeed = 0; }
+    } else {
+      // Too low for an orbit, the drive leaves the ship at rest over the ground.
+      if (this.nearest.height < 0.9 * cruiseFloor(this.nearest.body) && this.home === this.nearest.body.id) { this.velocity = cross(w.spin(this.home), this.fromHome(w)); this.drift = [0, 0, 0]; } else this.circularise(w);
+      this.cruiseSpeed = 0; this.aim = null;
+    }
     this.cruising = on;
     this.hovering = false;
     this.events.push({ kind: on ? 'cruise on' : 'cruise off', value: 0 });
     return true;
   }
 
-  goTo(target: string): void { this.pilot = { target, stage: 'align' }; }
+  /** Turns towards the target and starts cruise. False if the ship is too low for it. */
+  lineUp(target: string): boolean {
+    const floor = cruiseFloor(this.nearest.body);
+    if (!this.cruising && this.nearest.height < floor) { this.events.push({ kind: 'too low', value: floor }); return false; }
+    this.pilot = null; this.aim = target; this.free = false; this.lever = 1; return true;
+  }
+  get liningUp(): boolean { return !!this.aim && !this.cruising; }
+  /** Keeping to the course by itself, with the pilot's hands off. */
+  get holding(): boolean { return !!this.aim && this.cruising && this.guided; }
+
+  goTo(target: string): void { this.aim = null; this.pilot = { target, stage: 'align' }; }
+  /** Starts an automatic landing on the world below. False if there is none to be had from here. */
+  land(): boolean {
+    const b = this.nearest.body;
+    if (!LANDABLE.has(b.id) || this.home !== b.id || this.stand || this.jump || this.hull.lost) return false;
+    this.aim = null; this.pilot = { target: b.id, stage: this.cruising || carried(b) || this.nearest.height > lowOrbit(b) ? 'lower' : 'descend' };
+    return true;
+  }
+  /** Leaves the ground for a low orbit. */
+  takeOff(): boolean {
+    if (!this.stand) return false;
+    this.pilot = { target: this.stand.id, stage: 'climb' }; this.leave(); return true;
+  }
+  private leave(): void { this.stand = null; this.drift = [0, 0, 0]; this.events.push({ kind: 'lift off', value: 0 }); }
+
   /** Lets go of the controls. In mid-jump the ship drops out where it is, between the stars, under cruise. */
   release(): void { this.pilot = null; if (this.jump) { this.jump = null; this.cruiseSpeed = CRUISE_TOP; this.events.push({ kind: 'jump over', value: 0 }); } }
 
@@ -163,7 +237,7 @@ export class Ship {
   /** Starts charging the jump drive, if the way is clear. */
   jumpTo(target: string, w: World): NoJump | null {
     const no = this.noJump(target, w);
-    if (!no) { this.pilot = { target, stage: 'charge' }; this.charging = 0; this.events.push({ kind: 'charge', value: 0 }); }
+    if (!no) { this.aim = null; this.pilot = { target, stage: 'charge' }; this.charging = 0; this.events.push({ kind: 'charge', value: 0 }); }
     return no;
   }
 
@@ -235,23 +309,96 @@ export class Ship {
   step(dt: number, warp: number, c: Controls, w: World): void {
     if (this.hull.lost) return;
     this.survey(w);
-    let { turn } = c;
+    if (this.stand && !this.rest(dt, warp, c, w)) return;
+    let { turn, push } = c;
     if (this.pilot?.stage === 'charge') { this.charging += dt; if (this.charging >= CHARGE) this.leap(this.pilot.target, w); }
-    if (this.pilot) turn = this.steer(dt, turn, w);
+    this.guided = false;
+    if (this.grounding) ({ turn, push } = this.ground(dt, c, w));
+    else if (this.pilot) turn = this.steer(dt, turn, w); else if (this.aim) turn = this.hold(dt, turn, w);
     this.rotate(dt, turn);
     this.out.main = this.out.side = 0;
     this.felt = [0, 0, 0]; this.drag = [0, 0, 0]; this.air = this.hull.entry = 0;
     if (this.jump) { this.flyJump(dt, w); return; }
-    if (this.cruising) this.cruise(dt, w); else this.fall(dt, warp, c.push, w);
+    if (this.cruising) this.cruise(dt, w); else this.fall(dt, warp, push, w);
     this.hull.load = len(add(this.felt, this.drag)) / 0.00980665;
-    this.land(w);
-    this.hull.update(dt, dt * warp, w.bodies.reduce((t, b) => (b.kind === 'star' ? t + starHeat(b, len(w.to(b.id, this.position))) : t), 0));
+    this.meet(w);
+    this.warm(dt, warp, w);
   }
+  private warm(dt: number, warp: number, w: World): void { this.hull.update(dt, dt * warp, w.bodies.reduce((t, b) => (b.kind === 'star' ? t + starHeat(b, len(w.to(b.id, this.position))) : t), 0)); }
+
+  /** The ground below has moved up by so many km, because its hills have only now been loaded. The ship keeps its height above it. */
+  shift(id: string, up: number, w: World): void {
+    if (this.home !== id || this.nearest.body.id !== id || this.nearest.height > 100) return;
+    const r = this.fromHome(w), out = unit(r), b = body(id);
+    this.position = move(this.position, mul(out, up));
+    if (this.stand && !this.floating) { const { faces, high } = this.footing(b, out, w); this.stand = plant(id, mul(out, w.radius(b) + w.ground(id) + high), level(this.forward, this.axis(0, 1, 0), faces), w.states.get(id)!.axes, high); }
+  }
+
+  /** Stands on the ground and turns with it. True once the pilot pushes up and the ship leaves. */
+  private rest(dt: number, warp: number, c: Controls, w: World): boolean {
+    const s = this.stand!, { r, q } = standing(s, w.states.get(s.id)!.axes);
+    this.position = at(add(w.states.get(s.id)!.position, r), this.position.anchor);
+    this.velocity = cross(w.spin(s.id), r); this.nearest.height = s.high; // the ground below was looked up a moment ago, which is far off when time runs fast
+    this.attitude.slerp(q, warp > 1 ? 1 : 1 - Math.exp(-dt * 3)); // settles onto its feet
+    if (this.floating) { // rides the wind a little
+      this.rocking += dt; const t = this.rocking, k = warp > 1 ? 0 : 1;
+      this.position = move(this.position, mul(unit(r), 0.004 * k * Math.sin(t * 0.5))); this.attitude.multiply(new Quaternion(0.0006 * k * dt * 60 * Math.cos(t * 0.63), 0, 0.0009 * k * dt * 60 * Math.cos(t * 0.41), 1).normalize());
+      if (c.push[1] > 0.2) this.takeOff();
+      if (!this.stand) return true;
+    }
+    this.spin = [0, 0, 0]; this.out.main = this.out.side = this.out.turn = 0;
+    this.felt = this.drag = this.wind = [0, 0, 0]; this.hull.entry = this.hull.load = 0; this.hovering = false;
+    if (c.push[1] > 0.2) { this.leave(); return true; }
+    this.warm(dt, warp, w);
+    return false;
+  }
+
+  /** The autopilot's hands between orbit and ground. Any firm input from the pilot takes over. */
+  private ground(dt: number, c: Controls, w: World): Controls {
+    const p = this.pilot!, b = body(p.target), leaving = p.stage === 'climb' && bottomless(b), hands = Math.max(...c.turn.map(Math.abs), ...c.push.map((v, i) => (leaving && i === 1 ? -v : Math.abs(v)))); // whoever leaves the clouds by pushing up may go on pushing
+    if (hands > 0.35) { this.pilot = null; this.events.push({ kind: 'taken over', value: 0 }); return c; }
+    if (this.home !== b.id || this.nearest.body.id !== b.id) { this.pilot = null; return c; }
+    const r = this.fromHome(w), d = len(r), up = mul(r, 1 / d), v = this.velocity, rises = dot(v, up), still: V3 = [0, 0, 0];
+    const o: Over = { up, slip: sub(v, cross(w.spin(b.id), r)), height: this.nearest.height - this.footing(b, up, w).high, hold: b.gm / d ** 2 - (dot(v, v) - rises ** 2) / d };
+    const heavy = carried(b), nose = (to: V3): V3 => { const [x, y, z] = this.inShip(to), n = Math.hypot(x, y); return this.turnTo(dt, x, y, Math.atan2(n, z), n || 1); };
+    if (p.stage === 'lower' && heavy) {
+      if (p.site === undefined) p.site = w.dry?.(b.id) ?? null;
+      const to = this.way(b, w);
+      if (!this.cruising && !bottomless(b) && len(to) < 0.6) p.stage = 'descend';
+      else if (!this.cruising && (this.nearest.height < cruiseFloor(b) || angle(this.forward, to) < 0.1)) this.setCruise(true, w);
+      if (p.stage === 'lower') return { push: still, turn: len(to) > 1e-3 ? nose(to) : still };
+    }
+    if (p.stage === 'lower') {
+      const down = mul(up, -1);
+      if (!this.cruising && angle(this.forward, down) < 0.03 && !this.setCruise(true, w)) p.stage = 'descend';
+      return { push: still, turn: nose(down) };
+    }
+    if (p.stage === 'climb') {
+      if (!this.cruising && (bottomless(b) || (this.nearest.height > (heavy ? CATCH : 1.15 * cruiseFloor(b)) && angle(this.forward, up) < 0.1))) this.setCruise(true, w);
+      return { push: this.jets(rise(o), heavy), turn: o.height > 0.03 || bottomless(b) ? nose(up) : still }; // clear of the ground before the nose comes up
+    }
+    p.level = levels(o, !!p.level);
+    // With the speed gone there is time to look round for flat ground, once.
+    if (p.level && p.site === undefined) p.site = w.flat?.(b.id) ?? null;
+    let to: V3 = [0, 0, 0];
+    if (p.site) { const { x, y, z } = w.states.get(b.id)!.axes, s = add(add(mul(x, p.site[0]), mul(y, p.site[1])), mul(z, p.site[2])); to = mul(sub(s, mul(up, dot(s, up))), d); }
+    p.away = len(to);
+    const want = sink(o, p.level, to), ahead = p.away > 0.1 ? to : this.forward; // the pilot gets to see where the ship is going
+    return { push: this.jets(want, heavy), turn: this.turnInto(dt, p.level ? level(ahead, this.axis(0, 1, 0), up) : facing(want, up)) };
+  }
+  /** Where the drive takes a landing ship next: over the place to land first, then down. From the ship, km. */
+  private way(b: BodyData, w: World): V3 {
+    const p = this.pilot!, r = this.fromHome(w), d = len(r), up = mul(r, 1 / d), { x, y, z } = w.states.get(b.id)!.axes;
+    const site = p.site ? add(add(mul(x, p.site[0]), mul(y, p.site[1])), mul(z, p.site[2])) : up, side = sub(site, mul(up, dot(site, up))), s = len(side), away = (p.away = s > 1e-9 ? angle(site, up) * d : 0);
+    return add(s > 1e-9 ? mul(side, away / s) : [0, 0, 0], mul(up, lowOrbit(b) + (away > 2 ? Math.min(CROSSING, 0.3 * away) : 0) - this.nearest.height));
+  }
+  /** Thruster settings that give a push, as far as they can. Where the pull is strong, the engine also works through the lift nozzles in the belly. */
+  private jets(a: V3, lift = false): V3 { const [x, y, z] = this.inShip(a), cut = (v: number, most = 1) => Math.max(-1, Math.min(most, v)); return [cut(x / SIDE), cut(y / SIDE, lift ? MAIN / SIDE : 1), cut(z / (z > 0 ? MAIN : SIDE))]; }
 
   private rotate(dt: number, turn: V3): void {
     const s = this.spin, next = [0, 1, 2].map((i) => {
       const a = TURN_ACCEL[i] * dt;
-      if (!this.assist && !this.pilot) return Math.max(-1.6, Math.min(1.6, s[i] + turn[i] * a));
+      if (!this.assist && !this.pilot && !this.guided) return Math.max(-1.6, Math.min(1.6, s[i] + turn[i] * a));
       const want = turn[i] * TURN_RATE[i];
       return s[i] + Math.max(-a, Math.min(a, want - s[i]));
     }) as unknown as V3;
@@ -265,11 +412,12 @@ export class Ship {
   private fall(dt: number, warp: number, push: V3, w: World): void {
     const limit = (v: number) => Math.max(-1, Math.min(1, v));
     const r0 = this.fromHome(w), near = this.nearest.body.id === this.home, groundV = near ? cross(w.spin(this.home), r0) : ([0, 0, 0] as V3);
-    const slip = sub(this.velocity, groundV), g = this.gravity(r0, w), R = w.radius(body(this.home));
+    const slip = sub(this.velocity, groundV), g = this.gravity(r0, w), R = w.radius(body(this.home)) + (BREATH[this.home] ? w.airFrom?.(this.home) ?? w.ground(this.home) : 0); // on a flattened world air lies lower towards the poles
     // Close to the ground and slow, assist holds height and place; anywhere else gravity is left alone.
-    this.hovering = this.assist && near && warp === 1 && this.nearest.height < R * 0.02 && len(slip) < (this.hovering ? 1.5 : 1.2) && body(this.home).kind !== 'star';
+    const own = this.grounding, raise = own ? Math.max(-1, Math.min(MAIN / SIDE, push[1])) : limit(push[1]); // the autopilot weighs every push itself
+    this.hovering = !own && this.assist && near && warp === 1 && this.nearest.height < R * 0.02 && len(slip) < (this.hovering ? 1.5 : 1.2) && body(this.home).kind !== 'star';
     const f = limit(push[2]);
-    let a = add(mul(this.axis(0, 0, -1), f * (f > 0 ? MAIN : SIDE)), add(mul(this.axis(1, 0, 0), limit(push[0]) * SIDE), mul(this.axis(0, 1, 0), limit(push[1]) * SIDE)));
+    let a = add(mul(this.axis(0, 0, -1), f * (f > 0 ? MAIN : SIDE)), add(mul(this.axis(1, 0, 0), limit(push[0]) * SIDE), mul(this.axis(0, 1, 0), raise * SIDE)));
     const idle = len(push) < 0.02;
     if (this.hovering) {
       let fix = mul(g, -1);
@@ -277,7 +425,7 @@ export class Ship {
       const n = len(fix); // the engines can only push so hard: heavy planets win
       a = add(a, n > MAIN ? mul(fix, MAIN / n) : fix);
       this.drift = [0, 0, 0];
-    } else if (this.assist && warp === 1) {
+    } else if (!own && this.assist && warp === 1) {
       const side = add(mul(this.axis(1, 0, 0), limit(push[0]) * SIDE), mul(this.axis(0, 1, 0), limit(push[1]) * SIDE));
       if (len(side) > 0) this.drift = add(this.drift, mul(side, dt));
       else if (len(this.drift) > 0) {
@@ -315,18 +463,43 @@ export class Ship {
   inShip(a: V3): V3 { return [dot(a, this.axis(1, 0, 0)), dot(a, this.axis(0, 1, 0)), dot(a, this.forward)]; }
 
   private cruise(dt: number, w: World): void {
-    const { body: b, height } = this.nearest, floor = cruiseFloor(b);
+    const { body: b, height } = this.nearest, own = this.grounding && carried(b), floor = own ? (this.pilot!.stage === 'climb' ? CATCH : lowOrbit(b)) : cruiseFloor(b);
     let top = Math.min(CRUISE_TOP, CRUISE_RATE * Math.max(height, floor)), want = Math.max(0.05, top * this.lever ** 2);
-    if (this.pilot) {
+    /** Slow until the nose points the right way. */
+    const aligned = (to: V3) => Math.max(0.02, dot(this.forward, unit(to))) ** 3;
+    if (this.pilot?.stage === 'lower' && own) {
+      const to = this.way(b, w), left = len(to);
+      if (left < 0.5) { if (bottomless(b)) this.float(b, w); else { this.pilot.stage = 'descend'; this.pilot.site = undefined; this.setCruise(false, w); } return; }
+      want = Math.min(top, CRUISE_RATE * left + 0.1) * aligned(to);
+    } else if (this.pilot?.stage === 'lower') {
+      const left = height - lowOrbit(b);
+      if (left < 0.5) { this.setCruise(false, w); this.pilot.stage = 'descend'; return; }
+      want = Math.min(top, CRUISE_RATE * left + 0.2);
+    } else if (this.pilot?.stage === 'climb') {
+      if (height > climbTo(b)) { this.pilot = null; this.setCruise(false, w); this.events.push({ kind: 'in orbit', value: height }); return; }
+      want = own ? top * aligned(this.fromHome(w)) : top;
+    } else if (this.pilot) {
       const t = body(this.pilot.target), left = len(w.to(t.id, this.position)) - w.radius(t) - arrivalHeight(t);
       if (left < 0.01 * arrivalHeight(t)) { this.pilot = null; this.setCruise(false, w); this.events.push({ kind: 'arrived', value: 0 }); return; }
       want = Math.min(top, CRUISE_RATE * left + 0.004 * arrivalHeight(t));
+    } else if (this.holding) {
+      const t = body(this.aim!), left = len(w.to(t.id, this.position)) - w.radius(t) - arrivalHeight(t);
+      if (left < 0.01 * arrivalHeight(t)) { this.setCruise(false, w); this.events.push({ kind: 'arrived', value: 0 }); return; }
+      want = Math.min(want, CRUISE_RATE * left + 0.004 * arrivalHeight(t));
     }
     if (this.pilot?.stage === 'travel' && !this.noJump(this.pilot.target, w)) this.jumpTo(this.pilot.target, w);
     // Heading for the surface, always leave room to stop; heading away, build up speed with weight.
     this.cruiseSpeed = Math.min(top * 1.02, this.cruiseSpeed + (want - this.cruiseSpeed) * (1 - Math.exp(-dt / (want > this.cruiseSpeed ? 1.6 : 0.5))));
     this.position = move(this.position, mul(this.forward, this.cruiseSpeed * dt));
-    if (height < floor && dot(this.forward, sub(this.place, w.states.get(b.id)!.position)) < 0) { this.pilot = null; this.setCruise(false, w); this.events.push({ kind: 'too low', value: floor }); }
+    if (own) this.position = move(this.position, mul(cross(w.spin(b.id), this.fromHome(w)), dt * Math.exp(-height / 500))); // low down the drive goes along with the turning ground, or the ship would chase its landing place in circles
+    if (height < floor && !own && dot(this.forward, sub(this.place, w.states.get(b.id)!.position)) < 0) { this.pilot = null; this.setCruise(false, w); this.events.push({ kind: 'too low', value: floor }); }
+  }
+
+  /** Stays where it is over a world without ground, held by the drive and carried round with the clouds. */
+  private float(b: BodyData, w: World): void {
+    const r = this.fromHome(w), up = unit(r);
+    this.stand = plant(b.id, r, level(this.forward, this.axis(0, 1, 0), up), w.states.get(b.id)!.axes, this.nearest.height); this.velocity = cross(w.spin(b.id), r);
+    this.pilot = this.aim = null; this.cruising = this.hovering = false; this.cruiseSpeed = 0; this.rocking = 0; this.events.push({ kind: 'floating', value: this.nearest.height });
   }
 
   /** Direction to fly for the target, going round anything in the way. */
@@ -353,20 +526,49 @@ export class Ship {
     if (p.stage === 'align' && off < 0.02 && len(this.spin) < 0.05) {
       if (this.cruising || this.setCruise(true, w)) { p.stage = 'travel'; this.lever = 1; } else { this.pilot = null; return turn; }
     }
-    // Turn as fast as still allows stopping on the mark.
-    const cmd = (err: number, i: number) => Math.max(-1, Math.min(1, (Math.sign(err) * Math.min(Math.sqrt(1.1 * TURN_ACCEL[i] * Math.abs(err)), Math.abs(err) / Math.max(0.25, 2 * dt))) / TURN_RATE[i]));
-    return [cmd((off * y) / n, 0), cmd((-off * x) / n, 1), 0];
+    return this.turnTo(dt, x, y, off, n);
+  }
+
+  /** Lines up for cruise, then keeps the course while the controls are let go. */
+  private hold(dt: number, turn: V3, w: World): V3 {
+    const [x, y, z] = this.inShip(this.course(this.aim!, w)), n = Math.hypot(x, y), off = Math.atan2(n, z), hands = Math.max(...turn.map(Math.abs));
+    if (!this.cruising) {
+      if (hands > 0.35) { this.aim = null; this.events.push({ kind: 'taken over', value: 1 }); return turn; }
+      if (off < 0.04 && len(this.spin) < 0.08 && !this.setCruise(true, w)) { this.aim = null; return turn; }
+    } else {
+      if (hands > 0.05) { this.free = true; return turn; }
+      if (this.free && off > 0.35) return turn;
+      this.free = false;
+    }
+    this.guided = true;
+    return this.turnTo(dt, x, y, off, n || 1);
+  }
+
+  /** Stick movement that brings the ship into an attitude, roll and all. */
+  private turnInto(dt: number, to: Quaternion): V3 {
+    const q = this.attitude.clone().invert().multiply(to), s = Math.hypot(q.x, q.y, q.z), a = s > 1e-9 ? (2 * Math.atan2(s, Math.abs(q.w)) * (q.w < 0 ? -1 : 1)) / s : 0;
+    return [q.x, q.y, q.z].map((e, i) => this.swing(dt, e * a, i)) as unknown as V3;
+  }
+  private swing(dt: number, err: number, i: number): number { return Math.max(-1, Math.min(1, (Math.sign(err) * Math.min(Math.sqrt(1.1 * TURN_ACCEL[i] * Math.abs(err)), Math.abs(err) / Math.max(0.25, 2 * dt))) / TURN_RATE[i])); }
+  /** Stick movement that brings the nose onto a mark `off` radians away: as fast as still allows stopping on it. */
+  private turnTo(dt: number, x: number, y: number, off: number, n: number): V3 {
+    return [this.swing(dt, (off * y) / n, 0), this.swing(dt, (-off * x) / n, 1), 0];
   }
 
   /** Solid ground stops the ship, gently or not. Where there is none, going under is the end. */
-  private land(w: World): void {
-    const b = this.nearest.body, c = w.states.get(b.id)!.position, d = sub(this.place, c), r = len(d), floor = w.radius(b) + w.ground(b.id) + (b.id === 'earth' ? 5 : 0.004);
+  private meet(w: World): void {
+    const b = this.nearest.body, c = w.states.get(b.id)!.position, d = sub(this.place, c), r = len(d), up = mul(d, 1 / r), { faces, high } = this.footing(b, up, w), floor = w.radius(b) + w.ground(b.id) + high;
     if (r >= floor) return;
-    const up = mul(d, 1 / r);
     if (bottomless(b)) { this.hull.hurt(1, b.kind === 'star' ? 'heat' : 'deep'); return; }
     this.position = at(add(c, mul(up, floor)), this.position.anchor);
     if (this.cruising) this.setCruise(false, w);
     const groundV = cross(w.spin(b.id), d), slip = sub(this.velocity, groundV), into = -dot(slip, up);
+    // Upright, gentle and not sliding: the ship stands.
+    if (into >= 0 && into < SOFT && len(add(slip, mul(up, into))) < 0.005 && dot(this.axis(0, 1, 0), up) > UPRIGHT && this.home === b.id) {
+      const q = level(this.forward, this.axis(0, 1, 0), faces); // leans with the ground
+      this.stand = plant(b.id, mul(up, floor), q, w.states.get(b.id)!.axes, high); this.velocity = groundV; this.pilot = this.aim = null; this.hovering = false;
+      this.events.push({ kind: 'landed', value: into }); return;
+    }
     if (into > 0.002) { this.events.push({ kind: 'contact', value: into }); }
     this.hull.knock(into + 0.3 * len(add(slip, mul(up, into))));
     this.velocity = add(groundV, mul(sub(slip, mul(up, Math.min(0, dot(slip, up)))), 0.9));

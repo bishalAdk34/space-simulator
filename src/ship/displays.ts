@@ -73,7 +73,7 @@ export function travel(k: Ctx, { ship, world, target }: Readout): void {
   text(k, speedText(ship.speed), 18, 82, 46, WHITE);
   k.strokeStyle = DIM; k.beginPath(); k.moveTo(18, 104); k.lineTo(W - 18, 104); k.stroke();
   text(k, 'TARGET', 18, 134, 18, DIM); text(k, t.name, 18, 172, 34, AMBER);
-  text(k, ship.pilot ? { align: 'aligning', travel: 'on the way', charge: 'charging jump', jump: 'jumping' }[ship.pilot.stage] : `${(angle(ship.forward, to) * 180 / Math.PI).toFixed(0)}° off nose`, W - 18, 172, 22, ship.pilot ? WHITE : DIM, 'right');
+  text(k, ship.pilot ? { align: 'aligning', travel: 'on the way', charge: 'charging jump', jump: 'jumping', lower: 'going down', descend: ship.pilot.level ? 'landing' : 'braking', climb: 'climbing' }[ship.pilot.stage] : `${(angle(ship.forward, to) * 180 / Math.PI).toFixed(0)}° off nose`, W - 18, 172, 22, ship.pilot ? WHITE : DIM, 'right');
   text(k, 'DISTANCE', 18, 212, 18, DIM); text(k, distanceText(d), 18, 244, 28, AMBER);
   text(k, 'LIGHT TIME', W - 18, 212, 18, DIM, 'right'); text(k, lightTimeText(d), W - 18, 244, 28, AMBER, 'right');
   k.strokeStyle = DIM; k.beginPath(); k.moveTo(18, 262); k.lineTo(W - 18, 262); k.stroke();

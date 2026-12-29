@@ -66,7 +66,7 @@ export class Galaxy {
 export class LocalWorld implements World {
   private stamp = NaN;
   private readonly cache = new Map<string, Map<string, BodyState>>();
-  constructor(private readonly clock: Clock, private readonly galaxy: Galaxy, private readonly here: () => Position, readonly radius: (b: BodyData) => number, readonly ground: (id: string) => number) {}
+  constructor(private readonly clock: Clock, private readonly galaxy: Galaxy, private readonly here: () => Position, readonly radius: (b: BodyData) => number, readonly ground: (id: string) => number, readonly slope?: (id: string) => V3 | null, readonly flat?: (id: string) => V3 | null, readonly dry?: (id: string) => V3 | null, readonly airFrom?: (id: string) => number) {}
 
   private in(system: string): Map<string, BodyState> {
     if (system === 'sol') return this.clock.states;

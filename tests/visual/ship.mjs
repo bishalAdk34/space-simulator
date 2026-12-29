@@ -25,7 +25,7 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true, args:
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } }), errors = [];
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push(String(e)));
-await page.goto('http://localhost:5178/');
+await page.goto('http://localhost:5178/?play');
 await page.waitForFunction(() => window.sim?.u.seen?.length);
 await page.evaluate(`window.SHOTS = {${Object.entries(SHOTS).map(([k, f]) => `${k}: ${f}`).join(',')}}; sim.run(false); sim.hud.hidePrompt();`);
 for (const n of names) {

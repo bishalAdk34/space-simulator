@@ -77,13 +77,14 @@ export class RaidView {
 
   constructor() {
     const u = this.u;
-    const stone = new ShaderMaterial({ uniforms: u, vertexShader: `varying vec3 vN, vP, vO; varying float vFar, vTone; void main() { vO = position; vTone = fract(length(instanceMatrix[0].xyz) * 7.31); ${FACE} }`,
-      fragmentShader: `${NOISE}${LIT} varying vec3 vO; varying float vTone;
+    const stone = new ShaderMaterial({ uniforms: u, vertexShader: `varying vec3 vN, vP, vO; varying float vFar, vTone, vHot; void main() { mat4 at = instanceMatrix; vHot = at[0].w; at[0].w = 0.0; vO = position; vTone = fract(length(at[0].xyz) * 7.31); ${FACE.replaceAll('instanceMatrix', 'at')} }`,
+      fragmentShader: `${NOISE}${LIT} varying vec3 vO; varying float vTone, vHot;
         void main() {
           float near = 1.0 - smoothstep(60.0, 420.0, vFar), a = lump(vO * 5.0), b = lump(vO * 14.0), c = near > 0.0 ? lump(vO * 46.0) : 0.5;
           vec3 n = normalize(vN), g = vec3(dFdx(b * 0.5 + c * 0.35), dFdy(b * 0.5 + c * 0.35), 0.0);
           n = normalize(n - g * 0.8 * near);
           vec3 colour = mix(vec3(0.105, 0.092, 0.080), vec3(0.20, 0.155, 0.115), vTone) * (0.55 + 0.5 * a + 0.35 * b + 0.3 * (c - 0.5));
+          if (vHot > 0.0) { gl_FragColor = vec4(lit(vec3(0.07, 0.075, 0.075) * (0.6 + 0.8 * a), n) + vec3(1.0, 0.27, 0.05) * 2.6 * vHot * vHot * smoothstep(0.55, 1.05, b * 0.45 + a * 0.35 + vHot * 0.45), 1.0); return; } // torn metal, still glowing
           gl_FragColor = vec4(lit(colour, n) * (1.0 - smoothstep(${(FAR * 0.75).toFixed(1)}, ${FAR.toFixed(1)}, vFar)), 1.0);
         }` });
     this.rocks = [11, 23, 37, 51].map((s) => new InstancedMesh(boulder(s), stone, MAX_ROCKS * 2));
@@ -94,10 +95,23 @@ export class RaidView {
       fragmentShader: 'varying vec2 vUv; varying float vKind; void main() { vec2 a = abs(vUv); float e = max(a.x, a.y), w = fwidth(e) * 3.0; float line = smoothstep(1.0, 1.0 - w * 0.5, e) * smoothstep(1.0 - w * 1.6, 1.0 - w, e) * step(0.62, min(a.x, a.y)); if (vKind > 1.5) line = max(step(a.x, 0.09) * step(0.45, a.y), step(a.y, 0.09) * step(0.45, a.x)); gl_FragColor = vec4((vKind > 0.5 ? vec3(0.95, 0.88, 0.70) : vec3(1.0, 0.13, 0.04)) * line, line); }' });
     this.rings = new InstancedMesh(new PlaneGeometry(2, 2), ring, MAX_ROCKS + 8); this.rings.renderOrder = 5;
     const facing = ring.vertexShader;
-    this.orbs = new InstancedMesh(new PlaneGeometry(2, 2), new ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, blending: AdditiveBlending, vertexShader: facing, fragmentShader: `${NOISE} varying vec2 vUv; varying float vKind;
+    this.orbs = new InstancedMesh(new PlaneGeometry(2, 2), new ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, blending: AdditiveBlending, vertexShader: facing.replace('void main() {', 'varying float vSeed; void main() { vSeed = instanceMatrix[1].w;'), fragmentShader: `${NOISE} varying vec2 vUv; varying float vKind, vSeed;
         void main() {
           float d = length(vUv); if (d > 1.0) discard;
           if (vKind <= 0.0) { gl_FragColor = vec4(vec3(1.0, 0.20, 0.04) * 1.5 * pow(1.0 - d, 2.2) + vec3(1.0, 0.82, 0.6) * 2.5 * (1.0 - smoothstep(0.12, 0.3, d)), 1.0); return; }
+          if (vKind >= 2.0) {
+            // A raider blowing up: a flash, a boiling fireball, a tilted ring of gas and a spray of sparks.
+            float t = vKind - 2.0, R = 0.6 * (1.0 - exp(-t * 8.0)) + 0.06, c = cos(vSeed), s = sin(vSeed); vec2 w = mat2(c, s, -s, c) * vUv;
+            vec3 q = vec3(w, sqrt(max(R * R - d * d, 0.0))) / R; float n = lump(q * 2.6 + vec3(vSeed, 0.0, -t * 2.0)) * 0.5 + lump(q * 6.0 + vec3(0.0, vSeed, -t * 4.0)) * 0.32 + lump(q * 14.0 - t * 6.0) * 0.18;
+            float body = 1.0 - smoothstep(0.45, 1.0, d / R + (n - 0.5) * 0.9), heat = clamp(body * (1.5 - n * 1.3) * (1.0 - t * 0.75), 0.0, 1.0);
+            vec3 fire = (vec3(0.9, 0.10, 0.02) * smoothstep(0.05, 0.4, heat) + vec3(1.3, 0.62, 0.12) * smoothstep(0.3, 0.75, heat) + vec3(1.0, 1.0, 0.8) * smoothstep(0.65, 1.0, heat)) * 1.8 * pow(1.0 - t, 1.5);
+            float far = length(vec2(w.x, w.y * 2.6)), edge = (far - 0.96 * (1.0 - exp(-t * 4.5))) / (0.012 + 0.03 * t);
+            vec3 ring = vec3(1.0, 0.72, 0.45) * exp(-edge * edge) * 1.6 * pow(1.0 - t, 3.0);
+            float a = (atan(w.y, w.x) / 6.28319 + 0.5) * 46.0, id = floor(a), k = dice(vec3(id, vSeed, 1.7)), head = (0.35 + 0.62 * k) * (1.0 - exp(-t * 3.2)), tail = head * (0.72 + 0.2 * t);
+            float across = abs(fract(a) - 0.5) * d * 0.1366, spark = (1.0 - smoothstep(0.001, 0.006, across)) * smoothstep(tail, head, d) * step(d, head) * step(0.3, dice(vec3(id, 3.1, vSeed)));
+            vec3 light = fire + ring + vec3(1.0, 0.66, 0.28) * spark * 3.0 * (1.0 - t) + vec3(1.0, 0.92, 0.78) * pow(1.0 - d, 3.0) * 9.0 * exp(-t * 16.0) + vec3(1.0, 0.35, 0.08) * pow(1.0 - d, 2.0) * 0.5 * exp(-t * 4.0);
+            gl_FragColor = vec4(light * (1.0 - smoothstep(0.94, 1.0, d)), 1.0); return;
+          }
           // A burst: white at first, then an uneven ball that thins and reddens from the middle.
           float t = vKind, n = lump(vec3(vUv * 3.5, t * 3.0)) * 0.6 + lump(vec3(vUv * 9.0, t * 5.0 + 4.0)) * 0.4, ball = clamp(1.15 - d - n * 0.7, 0.0, 1.0) * (1.0 - smoothstep(0.35, 1.0, t)), core = pow(1.0 - d, 3.0) * exp(-t * 9.0);
           gl_FragColor = vec4(mix(vec3(1.0, 0.55, 0.18), vec3(0.75, 0.13, 0.03), smoothstep(0.05, 0.6, t + n * 0.2)) * ball * ball * 7.0 * exp(-t * 2.0) + vec3(1.0, 0.9, 0.75) * core * 6.0, 1.0);
@@ -152,16 +166,16 @@ export class RaidView {
       p.set(o.x - r.x, o.y - r.y, o.z); q.setFromAxisAngle(s.set(o.ax, o.ay, 0.6).normalize(), o.turn); this.rocks[i].setMatrixAt(n[i]++, m.compose(p, q, s.setScalar(o.size)));
       if (o.threat) this.rings.setMatrixAt(k++, m.compose(p, q.identity(), s.setScalar(o.size * 1.35)));
     }
-    for (const o of r.bits) { if (n[o.shape] >= MAX_ROCKS * 2) continue; p.set(o.x - r.x, o.y - r.y, o.z); q.setFromAxisAngle(s.set(1, 0.4, 0.2).normalize(), o.turn); this.rocks[o.shape].setMatrixAt(n[o.shape]++, m.compose(p, q, s.setScalar(o.size))); }
+    for (const o of r.bits) { if (n[o.shape] >= MAX_ROCKS * 2) continue; p.set(o.x - r.x, o.y - r.y, o.z); q.setFromAxisAngle(s.set(1, 0.4, 0.2).normalize(), o.turn); const w = o.size * Math.min(1, (2 - o.age) * 2); /* wreckage burns away before it gets here */ m.compose(p, q, o.wreck ? s.set(w * 1.1, w * 0.3, w * 0.6) : s.setScalar(o.size)); if (o.wreck) m.elements[3] = Math.max(0.01, 1 - o.age / 1.8); this.rocks[o.shape].setMatrixAt(n[o.shape]++, m); }
     const mark = (x: number, y: number, z: number, size: number, kind: number) => { m.compose(p.set(x - r.x, y - r.y, z), q.identity(), s.setScalar(size)); m.elements[3] = kind; this.rings.setMatrixAt(k++, m); };
     // The gunsight: a cross dead ahead, and corners on whatever the guns have picked.
-    if (r.power > 0.5 && r.armed) { mark(r.x, r.y, -115, 2.6, 2); if (r.lock) mark(r.lock.x, r.lock.y, r.lock.z, 'size' in r.lock ? r.lock.size * 1.1 : 11, 1); }
+    if (r.power > 0.5 && r.armed) { mark(r.x, r.y, -115, 2.6, 2); if (r.lock) mark(r.lock.x, r.lock.y, r.lock.z, 'size' in r.lock ? r.lock.size * 1.75 : 11, 1); }
     this.rocks.forEach((x, i) => { x.count = n[i]; x.instanceMatrix.needsUpdate = true; }); this.rings.count = k; this.rings.instanceMatrix.needsUpdate = true;
     let a = 0; for (const o of r.aliens) if (o.age > 0 && a < 4) { q.setFromAxisAngle(s.set(0, 0, 1), o.roll); if (o.leaving) q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.min(Math.PI, (o.age - 12) * 1.6))); this.aliens.setMatrixAt(a++, m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q, s.setScalar(1))); }
     this.aliens.count = a; this.aliens.instanceMatrix.needsUpdate = true;
     const b = this.bolts.geometry, at = b.attributes.aAt as InstancedBufferAttribute, c = Math.min(48, r.bolts.length); for (let i = 0; i < c; i++) at.setXYZW(i, r.bolts[i].x - r.x, r.bolts[i].y - r.y, r.bolts[i].z, 0);
     for (let i = 0; i < c; i++) this.orbs.setMatrixAt(i, m.compose(p.set(r.bolts[i].x - r.x, r.bolts[i].y - r.y, r.bolts[i].z), q.identity(), s.setScalar(1.9)));
-    let e = c; for (const o of r.bursts) { if (e >= 100) break; m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q.identity(), s.setScalar(o.size * (0.55 + 0.6 * Math.sqrt(o.age)))); m.elements[3] = Math.max(0.001, o.age); this.orbs.setMatrixAt(e++, m); }
+    let e = c; for (const o of r.bursts) { if (e >= 100) break; if (o.age < 0) continue; if (o.blast) { m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q.identity(), s.setScalar(o.size)); m.elements[3] = 2 + o.age; m.elements[7] = (Math.abs(o.x * 7.3 + o.y * 3.1) % 6) + 0.1; this.orbs.setMatrixAt(e++, m); continue; } m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q.identity(), s.setScalar(o.size * (0.55 + 0.6 * Math.sqrt(o.age)))); m.elements[3] = Math.max(0.001, o.age); this.orbs.setMatrixAt(e++, m); }
     const h = this.shots.geometry, sh = h.attributes.aAt as InstancedBufferAttribute, w = Math.min(48, r.shots.length); for (let i = 0; i < w; i++) sh.setXYZW(i, r.shots[i].x - r.x, r.shots[i].y - r.y, r.shots[i].z, 0);
     h.instanceCount = w; sh.needsUpdate = true;
     this.orbs.count = e; this.orbs.instanceMatrix.needsUpdate = true;

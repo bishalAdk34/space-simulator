@@ -100,7 +100,7 @@ export class TileWindow {
       const image = await decode(new Blob([data], { type: 'image/jpeg' }), false);
       this.uploads.push({ slot, key, image });
     } catch (e) {
-      console.warn(e);
+      console.warn(`${this.url}: map square ${key} did not load and will be asked for again.`, e);
       if (this.slots[slot] === key) setTimeout(() => { if (this.slots[slot] === key) this.slots[slot] = ''; }, 3000);
     } finally { this.busy--; }
   }

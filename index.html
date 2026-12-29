@@ -22,7 +22,11 @@
   #path::after { content: ""; position: absolute; width: 27px; height: 1.5px; left: -13px; top: -0.5px; background: linear-gradient(90deg, var(--ink) 7px, transparent 7px 20px, var(--ink) 20px); }
   #steer::before { content: ""; position: absolute; width: 8px; height: 8px; left: -4px; top: -4px; border-radius: 50%; background: var(--amber); }
   #message, #prompt, #line { left: 50%; transform: translateX(-50%); white-space: pre; text-align: center; }
-  #message, #prompt { top: 64.6%; } #prompt { opacity: 1; } /* on the dark edge above the instruments */ #line { top: auto; bottom: 26px; font-size: 16px; }
+  #message, #prompt { top: 64.6%; } #prompt { opacity: 1; } /* on the dark edge above the instruments */ .chase #message, .chase #prompt { top: 23%; } /* clear of the ship */ #line { top: auto; bottom: 26px; font-size: 16px; }
+  #fact { top: 25%; mask-image: linear-gradient(transparent, #000 24px calc(100% - 24px), transparent); box-sizing: border-box; width: min(600px, 60vw); padding: 26px 90px 30px max(40px, 7vw); background: linear-gradient(90deg, #000b 0, #0008 55%, transparent); font: 400 clamp(17px, 2.6vh, 25px)/1.3 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; text-wrap: balance; }
+  #fact-place { color: var(--amber); } #fact-place::after { content: ""; display: block; height: 2px; width: 100%; margin: 7px 0 10px; background: var(--amber); transform-origin: 0 0; transform: scaleX(0); }
+  #fact-big { font-size: clamp(38px, 7.6vh, 78px); font-weight: 600; line-height: 1.05; white-space: nowrap; } #fact-rest { margin-top: 8px; } #fact-more { margin-top: 12px; font-size: 0.8em; color: #b8ae96; } #fact-more:empty { display: none; }
+  #fact.on #fact-place::after { transform: none; transition: transform 0.9s cubic-bezier(0.2, 0.7, 0.2, 1); } #fact-rest, #fact-more { opacity: 0; } #fact.on #fact-rest { opacity: 1; transition: opacity 0.7s 1s; } #fact.on #fact-more { opacity: 1; transition: opacity 0.7s 1.9s; }
   #known { left: 50%; top: 34px; transform: translateX(-50%); width: min(620px, 80vw); text-align: center; text-wrap: balance; font-size: 14px; }
   #prompt b, #help b { color: var(--amber); font-weight: 600; }
   .panel { position: fixed; background: #0d0c0a; border: 1px solid #4a4334; color: var(--ink); box-sizing: border-box; }
@@ -47,6 +51,33 @@
   #log article { overflow: auto; padding: 16px 28px; } #log dl { display: grid; grid-template-columns: 120px 1fr; gap: 6px 16px; margin: 14px 0 18px; } #log dt { color: #a39a83; } #log dd { margin: 0; font-variant-numeric: tabular-nums; } #log .from { margin-top: 18px; font-size: 13px; }
   #log table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; } #log th { text-align: left; font-weight: 400; color: #a39a83; } #log th, #log td { padding: 4px 12px 4px 0; } #log .best { color: var(--amber); }
   #guide { left: 0; right: 0; top: 48px; text-align: center; font-size: 16px; }
+  #choices { position: fixed; left: 50%; top: 80px; transform: translateX(-50%); display: flex; gap: 8px; opacity: 0; visibility: hidden; transition: opacity 0.4s, visibility 0.4s; } #choices.on { opacity: 1; visibility: visible; }
+  #choices button { background: #0d0c0ad9; border: 1px solid #6b6048; color: var(--ink); font: inherit; font-size: 15px; padding: 7px 15px; cursor: pointer; white-space: nowrap; } #choices button:hover { border-color: var(--amber); color: var(--amber); } #choices b { color: var(--amber); font-weight: 600; margin-right: 9px; }
+  #aim { color: var(--amber); transition: opacity 0.3s; } #aim svg { position: absolute; left: -28px; top: -28px; } #aim path, #aim.off circle { display: none; } #aim.off path { display: inline; }
+  #nose::before { content: ""; position: absolute; width: 17px; height: 17px; left: -8.5px; top: -8.5px; background: linear-gradient(var(--ink) 0 0) 50% 50% / 17px 1.5px no-repeat, linear-gradient(var(--ink) 0 0) 50% 50% / 1.5px 17px no-repeat; }
+  #home { display: none; position: fixed; inset: 0; box-sizing: border-box; padding: 0 0 0 max(40px, 7vw); flex-direction: column; justify-content: center; align-items: flex-start; pointer-events: none; background: linear-gradient(90deg, #000d 0, #0009 26%, transparent 52%); }
+  body.home #home { display: flex; } body.home .hud, body.home #choices { opacity: 0 !important; visibility: hidden; }
+  #home h1 { margin: 0 0 0 -11px; line-height: 0; } #home h1 svg { height: clamp(104px, 21vh, 250px); max-width: calc(100vw - 48px); overflow: visible; }
+  #home .glow { transform-origin: 136px 50px; animation: glow 7s ease-in-out infinite alternate; } #home .near, #home .far { fill: #a9d2f5; stroke: #1a1206; stroke-width: 2.5; }
+  @keyframes glow { from { opacity: 0.72; } to { opacity: 1; transform: scale(1.09); } }
+  #home p { margin: 1.4vh 0 3.4vh; font-size: 17px; }
+  /* Where the ship is: a little turning globe of that world, in the marks the cockpit puts round a target. */
+  #home-place { --d: clamp(44px, 7.2vh, 76px); display: flex; align-items: center; gap: 22px; margin: 0 0 3.2vh 8px; font: 400 17px/1.2 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; } #home-place[hidden] { display: none; }
+  #home-place strong { display: block; font-size: clamp(28px, 4.7vh, 50px); line-height: 1.05; font-weight: 600; color: #ffb93f; }
+  .globe { position: relative; width: var(--d); height: var(--d); flex: none; border-radius: 50%; }
+  .globe > div { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; background: #ffcf7a; } .globe > div::before { content: ""; position: absolute; left: 0; top: 0; width: 400%; height: 100%; background: var(--map) 0 0 / 50% 100%; animation: turn 60s linear infinite; }
+  .globe > div::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 30% 34%, #fff6 0, #fff1 40%, #0002 60%, #000c 100%); } .globe.star > div::after { background: radial-gradient(#fffd 0, #ffd98a99 50%, #f08a24 100%); } .globe.star { box-shadow: 0 0 26px 4px #f0962e99; }
+  .globe::before { content: ""; position: absolute; inset: -8px; background: linear-gradient(var(--amber) 0 0) 0 0, linear-gradient(var(--amber) 0 0) 0 0, linear-gradient(var(--amber) 0 0) 100% 0, linear-gradient(var(--amber) 0 0) 100% 0, linear-gradient(var(--amber) 0 0) 0 100%, linear-gradient(var(--amber) 0 0) 0 100%, linear-gradient(var(--amber) 0 0) 100% 100%, linear-gradient(var(--amber) 0 0) 100% 100%; background-size: 13px 2px, 2px 13px; background-repeat: no-repeat; }
+  @keyframes turn { from { transform: translateX(-50%); } }
+  #home-menu { display: flex; flex-direction: column; pointer-events: auto; }
+  #home-menu button { background: none; border: 0; border-left: 3px solid transparent; color: var(--ink); font: 400 clamp(16px, 2.5vh, 26px)/1.2 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; text-align: left; padding: 0.7vh 60px 0.7vh 16px; margin-left: -19px; cursor: pointer; outline: none; }
+  #home-menu button:focus { border-color: var(--amber); color: var(--amber); background: #e0a03c1f; }
+  #home-menu [aria-current]::after { content: "in use"; color: #b8ae96; font-size: 15px; margin-left: 14px; } #home-menu button:disabled { color: #756d5a; cursor: default; }
+  #home-menu .main { align-self: flex-start; margin: 0 0 1.2vh; padding: 1vh 34px 1vh 20px; border: 0; background: var(--amber); color: #1a1206; font-weight: 600; font-size: clamp(18px, 2.9vh, 30px); } #home-menu .main:focus { background: #ffc765; color: #1a1206; }
+  #home-status { margin-top: 2.6vh; color: #b8ae96; white-space: pre; }
+  @media (max-height: 540px) { #home h1 svg { height: 118px; } #home .glow { display: none; } body.home #home { display: grid; grid-template-columns: auto 1fr; grid-template-rows: repeat(4, auto); align-content: center; column-gap: 48px; background: linear-gradient(90deg, #000d 0, #000b 62%, transparent 88%); } #home-menu { grid-column: 2; grid-row: 1 / 5; align-self: center; } #home p { max-width: 17em; } #home-status { margin-top: 0; } }
+  @media (max-width: 600px) { #home { padding-left: 24px; background: linear-gradient(90deg, #000d 0, #0008 70%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { #home .glow, .globe > div::before { animation: none; } }
   #settings { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(480px, 92vw); padding: 18px 28px 10px; }
   #settings .row { display: flex; justify-content: space-between; align-items: center; margin: 10px 0; } #settings .row > span:last-child { display: flex; gap: 6px; }
   #settings button { background: #1a1610; border: 1px solid #4a4334; color: var(--ink); font: inherit; padding: 5px 13px; cursor: pointer; } #settings button:hover, #settings [aria-pressed=true] { color: var(--amber); border-color: var(--amber); }
@@ -54,16 +85,37 @@
   #credits h2 { font-size: 16px; font-weight: 600; color: var(--amber); margin: 16px 0 4px; } #credits p { margin: 0 0 8px; overflow-wrap: anywhere; } #credits a { color: var(--ink); }
 </style>
 </head>
-<body>
+<body class="home">
 <canvas></canvas>
 <div id="target" class="hud"><div><div id="target-name"></div><div id="target-far"></div></div></div>
+<div id="home"><h1><svg viewBox="-14 -26 462 250" role="img" aria-label="Solar Flight">
+  <defs>
+    <radialGradient id="sun-lit" gradientUnits="userSpaceOnUse" cx="136" cy="50" r="350"><stop offset=".12" stop-color="#fff0c9"/><stop offset=".34" stop-color="#ffcf7d"/><stop offset=".62" stop-color="#f0e2c4"/><stop offset="1" stop-color="#c3cbd6"/></radialGradient>
+    <radialGradient id="sun-low" href="#sun-lit" cy="-71"/>
+    <radialGradient id="sun-face"><stop offset="0" stop-color="#fffdf2"/><stop offset=".55" stop-color="#ffe7a6"/><stop offset=".86" stop-color="#ffb648"/><stop offset="1" stop-color="#ee8a1d"/></radialGradient>
+    <radialGradient id="sun-glow"><stop offset=".36" stop-color="#ffb04a" stop-opacity=".75"/><stop offset=".55" stop-color="#f08a24" stop-opacity=".24"/><stop offset="1" stop-color="#f08a24" stop-opacity="0"/></radialGradient>
+    <clipPath id="caps"><path d="M-2 0H440V100H-2z"/></clipPath><clipPath id="disc"><circle cx="136" cy="50" r="51"/></clipPath>
+  </defs>
+  <circle class="glow" cx="136" cy="50" r="132" fill="url(#sun-glow)"/>
+  <path d="M224 25A92 24 -17 0 1 48 79A92 24 -17 0 1 224 25" fill="none" stroke="#f3dfb4" stroke-opacity=".6" stroke-width="2"/>
+  <circle class="far" r="6.5"><animateMotion dur="16s" repeatCount="indefinite" path="M224 25A92 24 -17 0 1 48 79A92 24 -17 0 1 224 25"/></circle>
+  <circle cx="136" cy="50" r="51" fill="url(#sun-face)"/>
+  <path d="M224 25A92 24 -17 0 1 48 79" fill="none" stroke="#6b3206" stroke-width="2.5" clip-path="url(#disc)"/>
+  <circle class="near" r="6.5"><animateMotion dur="16s" repeatCount="indefinite" path="M224 25A92 24 -17 0 1 48 79A92 24 -17 0 1 224 25"/><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" keyTimes="0;.5" values="1;0"/></circle>
+  <g fill="none" stroke="url(#sun-lit)" stroke-width="18"><g clip-path="url(#caps)"><path d="M62 9H29.5a20.5 20.5 0 0 0 0 41H40.5a20.5 20.5 0 0 1 0 41H8"/><path d="M9 0V91H55" transform="translate(208)"/><path d="M3 116 42 -4 81 116M18 71H66" transform="translate(267)"/><path d="M9 100V9H40a22.5 22.5 0 0 1 0 45H9M36 54 63 108" transform="translate(363)"/></g></g>
+  <g fill="none" stroke="url(#sun-low)" stroke-width="18" transform="translate(0 121)"><g clip-path="url(#caps)"><path d="M9 100V9H58M9 50H50"/><path d="M9 0V91H55" transform="translate(68)"/><path d="M9 0V100" transform="translate(134)"/><path d="M82 24.5A41 41 0 1 0 91 51H57" transform="translate(163)"/><path d="M9 0V100M67 0V100M9 50H67" transform="translate(279)"/><path d="M0 9H63M31.5 9V100" transform="translate(372)"/></g></g>
+</svg></h1><p>Cross the real Solar System. Dodge what is out there, or shoot it.</p><div id="home-place" hidden><div class="globe"><div></div></div><div>You are at<strong></strong></div></div><nav id="home-menu"></nav><div id="home-status"></div></div>
 <div id="fade"></div>
 <div id="path" class="hud"></div>
 <div id="steer" class="hud"></div>
 <div id="line" class="hud"></div>
 <div id="raid" class="hud"></div>
 <div id="guide" class="hud"></div>
+<div id="choices"></div>
+<div id="aim" class="hud"><svg width="56" height="56" viewBox="-28 -28 56 56" fill="none" stroke="currentColor" stroke-width="2"><circle r="22"/><path d="M-9 -15 L17 0 L-9 15 L-3 0 Z" fill="currentColor" stroke="none"/></svg></div>
+<div id="nose" class="hud"></div>
 <div id="message" class="hud"></div>
+<div id="fact" class="hud"><div id="fact-place"></div><div id="fact-big"></div><div id="fact-rest"></div><div id="fact-more"></div></div>
 <div id="known" class="hud"></div>
 <div id="prompt" class="hud"></div>
 <div id="list" class="panel" hidden></div>
@@ -76,13 +128,15 @@
   <span>Gentle touch</span><b>hold Shift</b><b></b>
   <span>Look round</span><b>right-drag, or Alt-drag</b><b></b>
   <span>Choose destination</span><b>Tab, or [ ]</b><b>left, right</b>
-  <span>Target what is ahead</span><b>T</b><b>press right stick</b>
+  <span>Choose the destination ahead</span><b>T</b><b>press right stick</b>
   <span>Go there, or stop going</span><b>G</b><b>A</b>
-  <span>Cruise drive</span><b>C</b><b>X</b>
+  <span>Line up and cruise there, or stop</span><b>C</b><b>X</b>
   <span>Jump to a star, with the nose on it</span><b>J</b><b></b>
+  <span>Land on the nearest world, or take off</span><b>N</b><b></b>
   <span>Scan from orbit, for the logbook</span><b>X</b><b>B</b>
   <span>Logbook and trip scores</span><b>O</b><b></b>
   <span>Shoot while travelling</span><b>hold Space or the mouse button</b><b>RB</b>
+  <span>Next target for the guns, while travelling</span><b>T</b><b>press right stick</b>
   <span>Dodge while travelling</span><b>arrows, W A S D, or drag</b><b>either stick</b>
   <span>Cruise lever</span><b>wheel</b><b>up, down</b>
   <span>Flight assist</span><b>Z</b><b>Y</b>

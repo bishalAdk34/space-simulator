@@ -1,5 +1,5 @@
 import {
-  DepthTexture, FloatType, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, PerspectiveCamera, Quaternion, RepeatWrapping,
+  DepthTexture, FloatType, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, type Object3D, PerspectiveCamera, Quaternion, RepeatWrapping,
   Scene, SRGBColorSpace, Texture, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, DataTexture, PCFShadowMap,
 } from 'three';
 import { BODIES, type BodyData } from '../data/bodies';
@@ -23,11 +23,16 @@ import { decode } from './decode';
 import { EarthSurface } from './earth';
 import { Globe } from './globe';
 import { LightMeter } from './meter';
-import { MoonHeights, MoonSurface } from './moon';
+import { MoonSurface } from './moon';
+import { Heights, type HeightFile } from './terrain';
 import { milkyWay } from './sky';
 import { BodyPoints, StarField } from './stars';
 import { Glare, StarSurface, SunSurface } from './sun';
 import { FORMAT } from './tiles';
+import { flatNear } from '../sim/landing';
+import { DryLand } from './land';
+import { VENUS_CLOUDS, VenusGround } from './venus';
+import { HALF, MIDDLE, Silhouette } from './shade';
 import { datum, type Depth, type Light, type Surface } from './surface';
 
 interface MapInfo { sizes: Record<string, number>; ext: string; meanLinear: V3; quiet?: number; /** Height of the bands an 8K map is cut into, and of the whole map. */ strip?: number; height?: number }
@@ -54,6 +59,13 @@ async function image(url: string): Promise<ImageBitmap> {
   return decode(await r.blob(), true);
 }
 
+/** Worlds whose hills have been measured, and how near they have to be for the file to be loaded, km. The Moon: LOLA, Mars: MOLA, Earth: ETOPO 2022. */
+const HILLS: Record<string, HeightFile & { from: number }> = {
+  moon: { url: '/data/moon_height.bin', width: 4096, height: 2048, unit: 0.0005, offset: -20000, from: 3000 },
+  mars: { url: '/data/mars_height.bin', width: 5760, height: 2880, unit: 0.001, from: 7000 },
+  earth: { url: '/data/earth_height.bin', width: 5400, height: 2700, unit: 0.001, from: 12000 },
+};
+
 export class Universe {
   readonly renderer: WebGLRenderer;
   readonly camera = new PerspectiveCamera(50, 1, NEAR, FAR);
@@ -74,6 +86,12 @@ export class Universe {
   /** The star that lights the ship now, and the next brightest. */
   private lamps: [Seen, Seen] | [] = [];
   overlay: Overlay | null = null;
+  /** The ship as seen from outside, to throw its shadow on the ground. */ caster: Object3D | null = null;
+  private silhouette: Silhouette | null = null;
+  /** Venus seen from below its clouds, and whether the ship is there. */ private venus: VenusGround | null = null;
+  private under = false;
+  private dryLand: DryLand | null = null;
+  /** How far a sunlit sky drowns the stars, 0 to 1. */ private daylight = 0;
   private readonly cabin: WebGLRenderTarget;
   private readonly cabinSize = { value: new Vector2(1, 1) };
   private readonly blank = new DataTexture(new Uint8Array(4), 1, 1);
@@ -202,6 +220,7 @@ export class Universe {
         const [day, night, clouds, water] = await Promise.all([get('earth_day'), grey('earth_night'), grey('earth_clouds'), grey('earth_water')]);
         if (old) (old as EarthSurface).setMaps({ day, night, clouds, water });
         else this.add(new EarthSurface(b, { day, night, clouds, water }, this.fineClouds, this.shared, this.depthMode, an, this.linearFloat, QUALITY[this.quality].steps));
+        if (!old) void DryLand.load('/textures/earth_water_2k.jpg').then((d) => { this.dryLand = d; this.globes.get('earth')!.close!.dry = (p) => d.at(p); }, (e: unknown) => console.warn('No map of dry land', e));
       } else if (b.id === 'moon') {
         const [map, slope] = await Promise.all([get('moon'), this.map('moon_normal', level, false, 2)]);
         // At full Moon this ground reflects like a flat matte card, so its albedo equals the geometric albedo.
@@ -223,15 +242,18 @@ export class Universe {
     } finally { this.loading--; }
   }
 
-  private async loadHeights(): Promise<void> {
-    const moon = this.globes.get('moon') as MoonSurface;
-    if (this.level.has('heights')) return;
-    this.level.set('heights', 'yes');
+  /** Called when the hills of a world arrive, with how far the ground below the ship has moved up, km. */
+  onHills: (id: string, up: number) => void = () => {};
+  private async loadHeights(id: string): Promise<void> {
+    if (this.level.has(`${id} hills`)) return;
+    this.level.set(`${id} hills`, 'loading');
     this.loading++;
     try {
-      moon.setHeights(await MoonHeights.load('/data/moon_height.bin'), this.linearFloat);
-      this.scene.add(moon.meshes[moon.meshes.length - 1]);
-    } finally { this.loading--; }
+      const g = this.globes.get(id)!, h = await Heights.load(HILLS[id]), before = g.ground, r = this.renderer;
+      g.setHeights(h); this.scene.add(...g.meshes); this.onHills(id, g.ground - before);
+      // Made ready while still far away, or the first picture of the hills would hold up the ship.
+      r.initTexture(g.u.uHeight.value as Texture); r.setRenderTarget(this.target); for (const m of g.meshes) r.compile(m, this.camera, this.scene); r.setRenderTarget(null);
+    } catch (e) { console.warn(`${this.globes.get(id)?.body.name} stays flat: its heights did not load.`, e); } finally { this.loading--; this.level.set(`${id} hills`, 'done'); }
   }
 
   private add(g: Surface): void {
@@ -246,7 +268,35 @@ export class Universe {
   }
 
   /** Height of solid ground under the camera, above the body's reference surface, km. */
-  ground(id: string): number { return id === 'moon' ? (this.globes.get('moon') as MoonSurface).ground : 0; }
+  ground(id: string): number { const g = this.globes.get(id); return !g || g.body.kind === 'star' ? 0 : id === 'venus' ? -VENUS_CLOUDS : g.ground; }
+
+  /** Which way that ground faces, J2000 axes. */
+  slope(id: string): V3 | null {
+    const g = this.globes.get(id);
+    if (!g?.close) return null;
+    const a = this.states.get(id)!.axes;
+    const [x, y, z] = g.faces; return add(add(mul(a.x, x), mul(a.y, y)), mul(a.z, z));
+  }
+
+  /** The nearest flat ground to the ship, as a direction in the body's own axes. */
+  flat(id: string): V3 | null {
+    const g = this.globes.get(id);
+    return g?.heights ? this.flatFrom(g, g.foot) : null;
+  }
+  /** Flat ground near a place, and dry on a world with seas. */
+  private flatFrom(g: Surface, d: V3): V3 { const land = g.body.id === 'earth' ? this.dryLand : null; return flatNear(d, datum(g.body).equator, (p) => g.heightAt(p), land ? (p) => land.at(p) : undefined); }
+
+  /** Height that air counts from under the ship: hills stand up into it. */
+  airFrom(id: string): number { return id === 'venus' ? -VENUS_CLOUDS : this.globes.get(id)?.level ?? 0; }
+
+  /** The nearest dry land to the ship, the same way; null if it is over some already. */
+  dry(id: string): V3 | null {
+    if (id !== 'earth' || !this.dryLand) return null;
+    const g = this.globes.get(id)!, d = this.dryLand.nearest(g.foot); return g.heights ? this.flatFrom(g, d ?? g.foot) : d;
+  }
+
+  /** Whether all that a landing needs to know of a world is there by now. */
+  mapped(id: string): boolean { return id === 'venus' || (!!this.globes.get(id)?.close && (!HILLS[id] || this.level.get(`${id} hills`) === 'done') && (id !== 'earth' || !!this.dryLand)); }
 
   get states() { return this.clock.states; }
 
@@ -323,6 +373,8 @@ export class Universe {
     for (const s of this.seen) {
       if (s.body.kind === 'star' || s.body.id === skip) continue;
       const o = relative(at(this.states.get(s.body.id)!.position), p), od = len(o), along = dot(o, toSun) / d;
+      const round = s.body.id === 'earth' ? EARTH_AIR : AIRS[s.body.id];
+      if (along <= 0 && round && od < round.radius + round.top) { const t = transmittance(round, Math.max(0, od - round.radius), -along / od); c = [c[0] * t[0], c[1] * t[1], c[2] * t[2]]; } // down in the air itself
       if (along <= 0 || od > d) continue;
       c = mul(c, sunVisible(size, Math.asin(Math.min(1, s.body.equatorialRadius / od)), angle(o, toSun)));
       const air = s.body.id === 'earth' ? EARTH_AIR : AIRS[s.body.id];
@@ -382,7 +434,15 @@ export class Universe {
       const far = Math.min(1, Math.sqrt(Math.max(0, 1 - (s.body.meanRadius / s.distance) ** 2)) / 0.34) ** 6, lux = whole * far + this.reflected(s.body, len(toSun), s.distance, 0) * Math.max(0, Math.cos(phase)) * (1 - far);
       if (lux > best) { const m = this.hue(s.body); best = lux; fill = unit(s.rel); fillLux = mul(m, lux / luma(m)); }
     }
-    const sunLux = this.sunAt(this.position, main.body);
+    let sunLux = this.sunAt(this.position, main.body);
+    this.under = this.seen.some((s) => s.body.id === 'venus' && s.altitude < 0);
+    if (this.venus && !this.under) this.venus.visible = false;
+    // Under a closed sky the light comes from above, not from the ground.
+    const near = this.seen.reduce((a, b) => (b.altitude < a.altitude ? b : a));
+    if (this.under || (near.body.id === 'titan' && near.altitude < 250)) {
+      const up = mul(near.rel, -1 / near.distance), day = Math.min(1, Math.max(0, (dot(up, unit(main.rel)) + 0.3) / 0.7)), whole = this.shine(main.body, main.distance) * day;
+      fill = up; fillLux = this.under ? mul([0.052, 0.031, 0.0115], whole) : mul([0.16, 0.1, 0.045], whole); if (this.under) sunLux = [0, 0, 0];
+    }
     this.lightMeter.indoors = Math.max(...sunLux, ...fillLux);
     o.light({ exposure: this.exposure, sun: unit(main.rel), sunLux, fill, fillLux });
     r.shadowMap.needsUpdate = o.shadowsStale;
@@ -394,13 +454,32 @@ export class Universe {
     r.setClearColor(0, 1);
   }
 
+  /** Close to the ground it matters that the camera is not where the pilot sits. Moves the eye there, and lays the ship's shadow. */
+  private stand(g: Surface, l: Light): void {
+    const { x, y, z } = l.axes, local = (v: V3): V3 => [dot(x, v), dot(y, v), dot(z, v)], ship = l.rel, R = datum(g.body).equator;
+    g.foot = unit(mul(local(ship), -1));
+    const o = this.overlay, height = len(ship) - R - g.ground; if (g.close) g.u.uShipOn.value = 0;
+    if (!o || !g.close || height > 5) return;
+    const turn = this.camera.quaternion.clone().multiply(o.camera.quaternion.clone().invert()), out = (v: Vector3): V3 => { const q = v.clone().applyQuaternion(turn); return [q.x, q.y, q.z]; };
+    let eye = mul(out(o.camera.position), 1e-3);
+    const from = local(sub(eye, ship)), d = len(from), low = R + g.heightAt(mul(from, 1 / d)) + 5e-4 - d; // never under the ground
+    if (low > 0) eye = add(eye, mul(unit(mul(ship, -1)), low));
+    l.rel = sub(ship, eye);
+    (g.u.uShip.value as Vector3).set(...local(sub(out(MIDDLE), mul(eye, 1000))));
+    g.u.uShipLow.value = Math.min(1, Math.max(0, (0.012 - height) / 0.006));
+    if (!this.caster || height > 0.6 || dot(l.toSun, ship) > 0) return;
+    const q = (this.silhouette ??= new Silhouette()).draw(this.renderer, this.caster, new Vector3(...unit(l.toSun)).applyQuaternion(turn.clone().invert())), across = (v: Vector3) => mul(local(out(v.applyQuaternion(q))), 1 / (2 * HALF));
+    (g.u.uShipX.value as Vector3).set(...across(new Vector3(1, 0, 0))); (g.u.uShipY.value as Vector3).set(...across(new Vector3(0, 1, 0)));
+    g.u.uOutline.value = this.silhouette.target.texture; g.u.uShipOn.value = 1;
+  }
+
   private draw(dt: number): void {
     const cam = this.camera, pixel = this.pixel, r = this.renderer;
     cam.updateMatrixWorld();
     if (this.manualExposure !== null) this.exposure = this.manualExposure;
     else this.exposure = dt === Infinity ? this.lightMeter.goal : adapt(this.exposure, this.lightMeter.goal, dt);
     this.shared.uExposure.value = this.exposure;
-    this.uSky.value = this.exposure * (Math.max(this.exposure, MAX_EXPOSURE * 0.6) / this.exposure) ** this.glowing;
+    this.uSky.value = this.exposure * (Math.max(this.exposure, MAX_EXPOSURE * 4) / this.exposure) ** (this.glowing * (1 - this.daylight));
     this.shared.uPixel.value.set(pixel, this.target.height);
     r.info.reset();
 
@@ -432,14 +511,21 @@ export class Universe {
         rel: s.rel, axes, toSun: star ? [0, 0, 1] : toSun, sunRadius: BODIES[0].equatorialRadius, lux: star ? face(s.body) : sunLux(sunDist),
         ...(star ? { shade: [], fill: { dir: [1, 0, 0] as V3, lux: 0 } } : this.neighbours(s, toSun)), projection: cam.projectionMatrix, far: FAR,
       };
-      if (g instanceof EarthSurface) g.refresh(light, r);
-      else if (g instanceof MoonSurface) { if (s.altitude < 3000) void this.loadHeights(); g.refresh(light, r); }
-      else if (g instanceof Globe) g.refresh(light, r, QUALITY[this.quality].anisotropy);
+      if (s.body.id === 'venus' && this.under) {
+        if (!this.venus) { this.venus = new VenusGround(s.body, this.shared, this.depthMode); this.scene.add(...this.venus.meshes); } g.visible = false; this.venus.visible = true; this.stand(this.venus, light); this.venus.refresh(light); continue;
+      }
+      if (HILLS[s.body.id] && s.altitude < HILLS[s.body.id].from) void this.loadHeights(s.body.id);
+      if (g instanceof EarthSurface) { this.stand(g, light); g.refresh(light, r); }
+      else if (g instanceof MoonSurface) { this.stand(g, light); g.refresh(light, r); }
+      else if (g instanceof Globe) { this.stand(g, light); g.refresh(light, r, QUALITY[this.quality].anisotropy); }
       else g.update(light);
     }
+    // Under a bright sky the eyes cannot get used to the dark, so no stars are brought out there.
+    const near = this.seen.reduce((a, b) => (b.altitude < a.altitude ? b : a)), air = near.body.id === 'earth' ? EARTH_AIR : AIRS[near.body.id], thick = near.body.id === 'pluto' ? 0 : air ? Math.exp(-Math.max(0, near.altitude) / (air.top * 0.15)) : /^(jupiter|saturn|uranus|neptune)$/.test(near.body.id) ? Math.exp(-Math.max(0, near.altitude) / 30) : 0;
+    this.daylight = thick * Math.min(1, Math.max(0, (dot(mul(near.rel, -1 / near.distance), unit(this.lamps[0].rel)) + 0.12) / 0.2));
     this.pointBodies.set(points);
     // Discs never overlap in depth, so far-to-near order is exact and edges blend correctly.
-    discs.sort((a, b) => b.distance - a.distance).forEach((s, i) => { this.globes.get(s.body.id)!.order = 10 + i; });
+    discs.sort((a, b) => b.distance - a.distance).forEach((s, i) => { this.globes.get(s.body.id)!.order = 10 + i; if (s.body.id === 'venus' && this.venus) this.venus.order = 10 + i; });
 
     const s = this.lamps[0], dir = new Vector3(...unit(s.rel)).applyQuaternion(cam.quaternion.clone().invert());
     const inside = s.pixels > 0.4 / pixel; // so close that the Sun fills the view: glare no longer means anything

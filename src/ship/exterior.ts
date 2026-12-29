@@ -1,20 +1,57 @@
 import { DISPLAY } from '../render/post';
-import { CustomBlending, OneFactor, ZeroFactor, ConeGeometry, SphereGeometry, Vector3, Group, Mesh, ShaderMaterial, Matrix4 } from 'three';
+import { BackSide, BufferAttribute, BufferGeometry, CircleGeometry, CustomBlending, OneFactor, ZeroFactor, ConeGeometry, LatheGeometry, type Material, MeshDepthMaterial, MeshStandardMaterial, RGBADepthPacking, SphereGeometry, Vector2, Vector3, Vector4, Group, Mesh, ShaderMaterial, Matrix4 } from 'three';
 import { Parts, place, row, type Finish, type P3 } from './build';
-import { paint } from './material';
+import { paint, shown } from './material';
+import { drop, type Model } from './model';
 
-const WHITE: Finish = { colour: 0xb9b5aa, rough: 0.7, wear: 0.45 }, GREY: Finish = { colour: 0x55564f, rough: 0.7, wear: 0.5 }, DARK: Finish = { colour: 0x1b1b1a, rough: 0.6, wear: 0.4 }, GLASS: Finish = { colour: 0x08090a, rough: 0.12, wear: 0 }, STEEL: Finish = { colour: 0x8d8a83, metal: 1, rough: 0.42, wear: 0.4 }, FOIL: Finish = { colour: 0x8f7a4c, metal: 0.8, rough: 0.38, wear: 0.2 };
+const WHITE: Finish = { colour: 0xb9b5aa, rough: 0.7, wear: 0.45 }, GREY: Finish = { colour: 0x55564f, rough: 0.7, wear: 0.5 }, DARK: Finish = { colour: 0x1b1b1a, rough: 0.6, wear: 0.4 }, STEEL: Finish = { colour: 0x8d8a83, metal: 1, rough: 0.42, wear: 0.4 }, FOIL: Finish = { colour: 0x8f7a4c, metal: 0.8, rough: 0.38, wear: 0.2 };
+
+/** Cuts openings in whatever a material draws: `planes` holds five a window, four round its edge and its own. */
+function cut<M extends Material>(m: M, planes: Vector4[]): M {
+  const before = m.onBeforeCompile;
+  m.onBeforeCompile = (s, r) => {
+    before.call(m, s, r); s.uniforms.uCut = { value: planes };
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCut;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvCut = position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform vec4 uCut[${planes.length}]; varying vec3 vCut;`).replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      for (int i = 0; i < ${planes.length}; i += 5) { vec4 p = vec4(vCut, 1.0); if (dot(uCut[i], p) > 0.0 && dot(uCut[i + 1], p) > 0.0 && dot(uCut[i + 2], p) > 0.0 && dot(uCut[i + 3], p) > 0.0 && abs(dot(uCut[i + 4], p)) < 0.35) discard; }`);
+  };
+  m.customProgramCacheKey = () => `cut ${m.type}`; return m;
+}
 
 /** The ship from outside, metres, nose along -z. An invented craft; everything on it has a job. */
 export class Exterior {
   readonly group = new Group();
   private readonly plume: Mesh<ConeGeometry, ShaderMaterial>;
+  /** The ship built here, shown unless another has been put in its place. */
+  private readonly own = new Group();
+  /** The pilot's cabin, behind the windows of the ship built here. Same axes and origin as the cockpit: the pilot's eyes. */
+  readonly cabin = new Group();
+  /** Can the pilot be seen in there? */
+  get open(): boolean { return this.own.visible; }
+  private model: Model | null = null;
+  private flames: { flame: Mesh<ConeGeometry, ShaderMaterial>; mouth: Mesh<CircleGeometry, ShaderMaterial> }[] = [];
+  /** Shows another ship, or the one built here again. */
+  wear(m: Model | null): void {
+    if (this.model) { this.group.remove(this.model.group); drop(this.model); }
+    for (const f of this.flames) for (const o of [f.flame, f.mouth]) { this.group.remove(o); o.geometry.dispose(); o.material.dispose(); }
+    this.model = m; this.own.visible = !m; this.flames = [];
+    if (!m) return;
+    this.group.add(m.group);
+    this.flames = m.nozzles.map(({ at, r }) => {
+      const flame = new Mesh(new ConeGeometry(r * 1.5, r * 13, 24, 1, true).rotateX(-Math.PI / 2).translate(0, 0, r * 6.5), this.puff(1.5, m.flame)), mouth = new Mesh(new CircleGeometry(r, 28), new ShaderMaterial({
+        uniforms: { uPower: { value: 0 }, uFlame: { value: m.flame } }, vertexShader: 'varying vec2 vP; void main() { vP = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: DISPLAY + 'uniform float uPower; uniform vec3 uFlame; varying vec2 vP; void main() { float d = length(vP); gl_FragColor = vec4(display((uFlame * pow(max(0.0, 1.0 - d), 0.7) + vec3(1.0, 0.9, 0.8) * 0.7 * smoothstep(0.55, 0.0, d)) * uPower * 0.8), 0.0); }',
+        transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+      }));
+      flame.position.copy(at); mouth.position.copy(at); this.group.add(flame, mouth); return { flame, mouth };
+    });
+  }
   private readonly jets: { mesh: Mesh; push: P3 }[] = [];
 
   constructor() {
-    const p = new Parts(), aft = (z: number) => place(0, 0, z, Math.PI / 2), polar = (r: number, a: number, z: number): P3 => [Math.cos(a) * r, Math.sin(a) * r, z];
+    const p = new Parts(), shell = new Parts(), windows: [P3, P3, P3, P3][] = [], aft = (z: number) => place(0, 0, z, Math.PI / 2), polar = (r: number, a: number, z: number): P3 => [Math.cos(a) * r, Math.sin(a) * r, z];
     // Crew cabin, service module, engine.
-    p.turned([[0, -1.75], [0.36, -1.75], [0.4, -1.7], [0.4, -1.5], [0.62, -1.42], [1.05, -0.75], [1.22, 0.1], [1.22, 1.25], [1.16, 1.3], [1.16, 1.42]], aft(0), WHITE, 32);
+    shell.turned([[0, -1.75], [0.36, -1.75], [0.4, -1.7], [0.4, -1.5], [0.62, -1.42], [1.05, -0.75], [1.22, 0.1], [1.22, 1.25], [1.16, 1.3], [1.16, 1.42]], aft(0), WHITE, 32);
     p.turned([[1.3, 1.42], [1.34, 1.46], [1.34, 3.9], [1.3, 3.94], [0.9, 4.02], [0, 4.02]], aft(0), GREY, 32); p.turned([[0, 1.42], [1.3, 1.42]], aft(0), GREY, 32);
     for (const z of [1.62, 2.62, 3.72]) p.turned([[1.345, -0.03], [1.36, -0.02], [1.36, 0.02], [1.345, 0.03]], aft(z), STEEL, 32);
     p.turned([[0.44, 0], [0.47, 0.02], [0.47, 0.09], [0.4, 0.1], [0.33, 0.1], [0.33, 0.02]], place(0, 0, -1.84, Math.PI / 2), STEEL, 28); // docking ring
@@ -24,12 +61,12 @@ export class Exterior {
     // Tanks in the open bays.
     for (const a of [Math.PI / 4 + 0.39, (5 * Math.PI) / 4 + 0.39]) { const [x, y] = polar(1.36, a, 0); p.turned([[0, -0.95], [0.12, -0.93], [0.23, -0.84], [0.27, -0.7], [0.27, 0.7], [0.23, 0.84], [0.12, 0.93], [0, 0.95]], aft(0).setPosition(x, y, 2.66), FOIL, 24); }
     // Windows: one across the front, two at the sides, as from inside.
-    const w = (pts: [P3, P3, P3, P3]) => { const c = pts.reduce((s, q) => [s[0] + q[0] / 4, s[1] + q[1] / 4, s[2] + q[2] / 4], [0, 0, 0]); p.sheet(pts, GLASS); pts.forEach((q, i) => p.beam(q, pts[(i + 1) % 4], 0.07, 0.05, GREY, c as P3, 0.008)); };
+    const w = (pts: [P3, P3, P3, P3]) => { const c = pts.reduce((s, q) => [s[0] + q[0] / 4, s[1] + q[1] / 4, s[2] + q[2] / 4], [0, 0, 0]); windows.push(pts); pts.forEach((q, i) => p.beam(q, pts[(i + 1) % 4], 0.07, 0.05, GREY, c as P3, 0.008)); };
     const y = 0.35; w([[-0.5, 0.42 + y, -1.06], [0.5, 0.42 + y, -1.06], [0.4, 0.74 + y, -0.52], [-0.4, 0.74 + y, -0.52]]);
     for (const s of [1, -1]) w([[0.58 * s, 0.42 + y, -0.98], [1.0 * s, 0.4 + y, -0.32], [0.78 * s, 0.7 + y, -0.24], [0.47 * s, 0.74 + y, -0.5]]);
     // Hood that carries the windows.
-    p.sheet([[-0.42, 1.1, -0.5], [0.42, 1.1, -0.5], [0.45, 1.16, 0.4], [-0.45, 1.16, 0.4]], WHITE); for (const s of [1, -1]) p.sheet([[0.42 * s, 1.1, -0.5], [0.82 * s, 1.02, -0.2], [0.85 * s, 0.9, 0.7], [0.45 * s, 1.16, 0.4]], WHITE).sheet([[0.82 * s, 1.04, -0.22], [1.04 * s, 0.72, -0.3], [1.1 * s, 0.5, 0.5], [0.85 * s, 0.9, 0.7]], WHITE);
-    p.sheet([[-0.54, 0.76, -1.08], [0.54, 0.76, -1.08], [0.66, 0.4, -1.0], [-0.66, 0.4, -1.0]], WHITE);
+    shell.sheet([[-0.42, 1.1, -0.5], [0.42, 1.1, -0.5], [0.45, 1.16, 0.4], [-0.45, 1.16, 0.4]], WHITE); for (const s of [1, -1]) shell.sheet([[0.42 * s, 1.1, -0.5], [0.82 * s, 1.02, -0.2], [0.85 * s, 0.9, 0.7], [0.45 * s, 1.16, 0.4]], WHITE).sheet([[0.82 * s, 1.04, -0.22], [1.04 * s, 0.72, -0.3], [1.1 * s, 0.5, 0.5], [0.85 * s, 0.9, 0.7]], WHITE);
+    shell.sheet([[-0.54, 0.76, -1.08], [0.54, 0.76, -1.08], [0.66, 0.4, -1.0], [-0.66, 0.4, -1.0]], WHITE);
     // Radiators on struts.
     for (const s of [1, -1]) { p.box(1.5, 0.03, 1.7, place(2.35 * s, 0, 2.7), { ...WHITE, colour: 0xc9c6bd }, 0.008); for (let i = 0; i < 7; i++) p.box(0.02, 0.045, 1.66, place((1.72 + i * 0.21) * s, 0, 2.7), STEEL, 0.004); p.pipe([[1.3 * s, 0, 2.1], [1.62 * s, 0, 2.1]], 0.035, STEEL).pipe([[1.3 * s, 0, 3.3], [1.62 * s, 0, 3.3]], 0.035, STEEL); }
     // Engine: dark inside, heat-stained outside.
@@ -50,7 +87,18 @@ export class Exterior {
     // Dish, whip aerials, ladder, lamp.
     p.pipe([[-0.95, -0.95, 1.8], [-1.35, -1.35, 1.75]], 0.03, STEEL).turned([[0, 0], [0.18, 0.03], [0.34, 0.12], [0.35, 0.13], [0.34, 0.135], [0, 0.03]], new Matrix4().makeRotationZ(2.36).setPosition(-1.36, -1.36, 1.75), WHITE, 24).pipe([[0.5, 1.2, 1.3], [0.56, 1.95, 1.45]], 0.008, STEEL, 6, 2).pipe([[-0.4, 1.25, 1.3], [-0.42, 1.7, 1.36]], 0.008, STEEL, 6, 2);
     for (const z of row([0, 0, 0.2], [0, 0, 1.15], 5)) p.pipe([[1.21, -0.14, z[2]], [1.29, -0.14, z[2]], [1.29, 0.14, z[2]], [1.21, 0.14, z[2]]], 0.012, { colour: 0x9a7a2c, rough: 0.5, wear: 0.9 }, 6, 3);
-    const m = new Mesh(p.geometry(), paint()); m.castShadow = m.receiveShadow = true; this.group.add(m);
+    const m = new Mesh(p.geometry(), paint()); m.castShadow = m.receiveShadow = true; this.own.add(m); this.group.add(this.own);
+    // The skin round the cabin, with real holes for windows, so that light gets in and the pilot can be seen.
+    const planes = windows.flatMap((q) => {
+      const v = q.map((a) => new Vector3(...a)), mid = v.reduce((s, a) => s.addScaledVector(a, 0.25), new Vector3()), n = v[1].clone().sub(v[0]).cross(v[3].clone().sub(v[0])).normalize();
+      return [...v.map((a, i) => { const e = v[(i + 1) % 4].clone().sub(a).cross(n).normalize(); if (e.dot(mid.clone().sub(a)) < 0) e.negate(); return new Vector4(e.x, e.y, e.z, -e.dot(a)); }), new Vector4(n.x, n.y, n.z, -n.dot(mid))];
+    });
+    const skin = new Mesh(shell.geometry(), cut(paint(), planes)); skin.castShadow = skin.receiveShadow = true; skin.customDepthMaterial = cut(new MeshDepthMaterial({ depthPacking: RGBADepthPacking }), planes);
+    const lining = new Mesh(new LatheGeometry([[0, -1.25], [0.7, -1.2], [1.0, -0.75], [1.17, 0.1], [1.17, 0.75], [0, 0.75]].map(([r, y]) => new Vector2(r, y)), 32).applyMatrix4(aft(0)), shown(new MeshStandardMaterial({ color: 0x35362f, roughness: 0.9, side: BackSide }))); lining.receiveShadow = true;
+    const g = new BufferGeometry(), at = windows.flatMap((q) => [0, 1, 2, 0, 2, 3].flatMap((i) => q[i])); g.setAttribute('position', new BufferAttribute(new Float32Array(at), 3)); g.computeVertexNormals();
+    const glass = new Mesh(g, shown(new MeshStandardMaterial({ color: 0x0a0c0e, roughness: 0.08, transparent: true, opacity: 0.28, side: 2, depthWrite: false })));
+    const room = new Parts().box(1.02, 0.31, 0.03, place(0, -0.36, -0.75, -0.49), DARK, 0.006).box(1.1, 0.034, 0.12, place(0, -0.2, -0.775, 0.06), DARK, 0.014).box(0.46, 0.12, 0.5, place(0, -0.78, 0.05), GREY, 0.04).box(0.44, 0.75, 0.12, place(0, -0.4, 0.38, 0.12), GREY, 0.04); for (const s of [1, -1]) room.box(0.3, 0.12, 0.72, place(0.6 * s, -0.375, -0.33), DARK, 0.01).box(0.17, 0.035, 0.1, place(0.395 * s, -0.415, -0.42), DARK, 0.008);
+    const inside = new Mesh(room.geometry(), paint()); inside.receiveShadow = inside.castShadow = true; this.cabin.add(inside); this.cabin.position.set(0, 0.86, -0.12); this.own.add(skin, lining, glass, this.cabin);
     // Burning hydrogen and oxygen in vacuum: thin, wide, nearly invisible.
     this.plume = new Mesh(new ConeGeometry(2.4, 9, 32, 1, true).rotateX(-Math.PI / 2).translate(0, 0, 4.5), this.puff(1)); this.plume.position.z = 4.95; this.group.add(this.plume, this.shock, this.wake); this.shock.visible = this.wake.visible = false;
   }
@@ -80,19 +128,21 @@ export class Exterior {
     this.wake.position.set(0, 0, 1.4); this.wake.quaternion.setFromUnitVectors(new Vector3(0, 0, -1), wind);
   }
 
-  private puff(k: number): ShaderMaterial {
+  private puff(k: number, colour = new Vector3(0.55, 0.72, 1.0)): ShaderMaterial {
     return new ShaderMaterial({
-      uniforms: { uPower: { value: 0 }, uK: { value: k } },
+      uniforms: { uPower: { value: 0 }, uK: { value: k }, uColour: { value: colour } },
       vertexShader: 'varying vec2 vUv; varying vec3 vN, vV; void main() { vUv = uv; vec4 p = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -p.xyz; gl_Position = projectionMatrix * p; }',
-      fragmentShader: DISPLAY + 'uniform float uPower, uK; varying vec2 vUv; varying vec3 vN, vV; void main() { float f = abs(dot(normalize(vN), normalize(vV))), t = vUv.y; gl_FragColor = vec4(display(vec3(0.55, 0.72, 1.0) * uPower * uK * pow(f, 2.0) * pow(t, 3.5) * 0.5), 0.0); }',
+      fragmentShader: DISPLAY + 'uniform float uPower, uK; uniform vec3 uColour; varying vec2 vUv; varying vec3 vN, vV; void main() { float f = abs(dot(normalize(vN), normalize(vV))), t = vUv.y; gl_FragColor = vec4(display(uColour * uPower * uK * pow(f, 2.0) * pow(t, 3.5) * 0.5), 0.0); }',
       side: 2, transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
     });
   }
 
   /** `power` turns light into screen brightness; thrust parts are in ship axes: right, up, forward. */
-  animate(main: number, felt: readonly number[], spinUp: number, power: number): void {
-    this.plume.visible = main > 0.02; this.plume.material.uniforms.uPower.value = main * power;
+  animate(main: number, felt: readonly number[], spinUp: number, power: number, drive = 0): void {
+    const burn = Math.max(main * power, drive);
+    for (const f of this.flames) { f.flame.visible = f.mouth.visible = burn > 0.02; f.flame.material.uniforms.uPower.value = burn; f.mouth.material.uniforms.uPower.value = burn; }
+    this.plume.visible = !this.model && main > 0.02; this.plume.material.uniforms.uPower.value = main * power;
     const l = Math.max(1e-9, Math.hypot(felt[0], felt[1], Math.min(0, felt[2])));
-    this.jets.forEach((j, i) => { const on = l > 1e-4 ? (j.push[0] * felt[0] + j.push[1] * felt[1] - j.push[2] * Math.min(0, felt[2])) / l : 0, turn = spinUp > 0.05 && (i * 7) % 5 < 2 && l <= 1e-4; j.mesh.visible = on > 0.5 || turn; (j.mesh.material as ShaderMaterial).uniforms.uPower.value = power * 0.6; });
+    this.jets.forEach((j, i) => { const on = l > 1e-4 ? (j.push[0] * felt[0] + j.push[1] * felt[1] - j.push[2] * Math.min(0, felt[2])) / l : 0, turn = spinUp > 0.05 && (i * 7) % 5 < 2 && l <= 1e-4; j.mesh.visible = !this.model && (on > 0.5 || turn); (j.mesh.material as ShaderMaterial).uniforms.uPower.value = power * 0.6; });
   }
 }

@@ -142,6 +142,27 @@ async function marsSlopes() {
   const b = (await readFile(raw('megt90n000eb.img'))).swap16();
   return slopes('mars_normal', new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), 5760, 2880, 3396190, 0);
 }
+/** Mars for the ground mesh: the same heights, turned so that rows start at longitude 180 west. 5760 x 2880, 16 bit little-endian, metres. */
+async function marsHeight() {
+  const b = (await readFile(raw('megt90n000eb.img'))).swap16(), W = 5760, H = 2880, d = new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), out = new Int16Array(W * H);
+  let lo = 32767, hi = -32768;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = d[y * W + ((x + W / 2) % W)]; out[y * W + x] = v; if (v < lo) lo = v; if (v > hi) hi = v; }
+  await writeFile(pub('data/mars_height.bin'), Buffer.from(out.buffer));
+  console.log(`  mars_height: ${lo}..${hi} m`); // MOLA: about -8,200 m in Hellas to +21,200 m on Olympus Mons
+}
+/** Earth for the ground mesh: 4 x 4 points of ETOPO averaged, the sea at 0. 5400 x 2700, 16 bit little-endian, metres. Land may lie below the sea only where the map of water agrees that it is land. */
+async function earthHeight() {
+  const W = 5400, H = 2700, BAND = 300, sum = new Float32Array(W * BAND), out = new Int16Array(W * H), wet = await sharp(pub('textures/earth_water_2k.jpg')).extractChannel(0).resize(W, H, { fit: 'fill' }).raw().toBuffer();
+  let lo = 32767, hi = -32768, peak = -Infinity;
+  for (let y0 = 0; y0 < H; y0 += BAND) {
+    const { data, info } = await sharp(raw('ETOPO_2022_v1_60s_N90W180_surface.tif'), big).extract({ left: 0, top: y0 * 4, width: W * 4, height: BAND * 4 }).raw({ depth: 'float' }).toBuffer({ resolveWithObject: true });
+    const d = new Float32Array(data.buffer, data.byteOffset, data.length / 4), ch = info.channels; sum.fill(0);
+    for (let y = 0; y < BAND * 4; y++) for (let x = 0; x < W * 4; x++) { const v = d[(y * W * 4 + x) * ch]; if (v > peak) peak = v; sum[(y >> 2) * W + (x >> 2)] += v / 16; }
+    for (let i = 0; i < sum.length; i++) { const at = y0 * W + i, v = Math.round(sum[i] < 0 && (wet[at] > 40 || sum[i] < -450) ? 0 : sum[i]); out[at] = v; if (v < lo) lo = v; if (v > hi) hi = v; }
+  }
+  await writeFile(pub('data/earth_height.bin'), Buffer.from(out.buffer));
+  console.log(`  earth_height: ${lo}..${hi} m, highest single point ${peak.toFixed(0)} m`); // Dead Sea shore about -430 m; Everest 8,849 m, less once averaged
+}
 /** Signed 16-bit heights in half metres (SCALE in the file's own notes), which the image library cannot read. The file is plain rows of 23040, so average 4 x 4 samples by hand. */
 async function mercurySlopes() {
   const f = await open(raw('Mercury_Messenger_USGS_DEM_Global_665m_v2.tif'), 'r'), at = async (n, o) => { const b = Buffer.alloc(n); await f.read(b, 0, n, o); return b; };
@@ -215,6 +236,8 @@ export const DETAIL = {
   ganymede_tiles: async () => pack('ganymede', 22, 11, [{ image: () => sharp(raw('Ganymede_Voyager_GalileoSSI_Global_ClrMosaic_1435m.tif'), big).removeAlpha(), cols: 22, rows: 11, x: 0, y: 0 }], 88),
   callisto_tiles: async () => pack('callisto', 28, 14, [{ image: () => sharp(raw('Callisto_Voyager_GalileoSSI_global_mosaic_1km.tif'), big).extractChannel(0), cols: 28, rows: 14, x: 0, y: 0 }], 88),
   mars_slopes: marsSlopes,
+  mars_height: marsHeight,
+  earth_height: earthHeight,
   mercury_slopes: mercurySlopes,
   moon_height: moonHeight,
   sun: sunMap,

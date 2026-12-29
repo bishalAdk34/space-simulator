@@ -5,6 +5,8 @@ import { canvasTexture, paint, random, scratches, shown } from './material';
 
 export type Action = 'assist' | 'cruise' | 'auto' | 'target-' | 'target+' | 'time-' | 'time+' | 'light' | 'sound';
 export interface Control { action: Action; at: Vector3; lever: Mesh; toggle: boolean }
+/** Seconds from a command to the pilot's finger on the switch, when the switch is seen to move. */
+export const TOUCH = 0.2;
 
 const FRAME: Finish = { colour: 0x77766b, rough: 0.62, wear: 0.85 }, DASH: Finish = { colour: 0x3a3b38, rough: 0.7, wear: 0.75 }, HULL: Finish = { colour: 0x6a6d66, rough: 0.75, wear: 0.4 }, PAD: Finish = { colour: 0x141413, rough: 0.95, wear: 0 }, BLACK: Finish = { colour: 0x181817, rough: 0.5, wear: 0.7 };
 const STEEL: Finish = { colour: 0x8d8a83, metal: 1, rough: 0.42, wear: 0.5 }, RAIL: Finish = { colour: 0x9a7a2c, rough: 0.5, wear: 0.95 }, HOSE: Finish = { colour: 0x232321, rough: 0.85, wear: 0.1 };
@@ -59,8 +61,13 @@ export class Cockpit {
   readonly lamps: { canvas: OffscreenCanvas; texture: Texture; material: MeshStandardMaterial }[] = [];
   readonly labels: Mesh<BufferGeometry, MeshStandardMaterial>;
   readonly glass = { uMap: { value: scratches() }, uSun: { value: new Vector3(0, 1, 0) }, uLight: { value: new Vector3() }, uGlow: { value: new Vector3() }, uWind: { value: new Vector3(0, 0, -1) }, uTime: { value: 0 } };
-  private readonly stick = new Group();
-  private readonly throttle = new Group();
+  readonly stick = new Group();
+  readonly throttle = new Group();
+  /** Under the pilot's feet, left and right. */
+  readonly pedals = { L: new Group(), R: new Group() };
+  /** Told where a switch is when it is about to be used. */
+  touch: (at: Vector3) => void = () => {};
+  private clock = 0;
 
   constructor() {
     const p = new Parts(), L = new Labels(), material = paint();
@@ -151,9 +158,16 @@ export class Cockpit {
     // Seat edge, stick and thrust lever.
     p.box(0.46, 0.12, 0.5, place(0, -0.78, 0.05), { colour: 0x3b3a34, rough: 0.95, wear: 0.1 }, 0.04).box(0.44, 0.7, 0.12, place(0, -0.4, 0.38, 0.12), { colour: 0x3b3a34, rough: 0.95, wear: 0.1 }, 0.04);
     const grip = new Parts(); grip.turned([[0, 0], [0.012, 0], [0.012, 0.1], [0.021, 0.11], [0.019, 0.15], [0.023, 0.19], [0.02, 0.215], [0, 0.222]], place(0, 0, 0), BLACK, 18).cylinder(0.006, 0.008, place(0.006, 0.222, 0), { colour: 0x7a2a1c, rough: 0.5 }, 12, 0.001).turned([[0.045, 0], [0.034, 0.02], [0.018, 0.03]], place(0, -0.002, 0), HOSE, 20);
-    this.stick.add(new Mesh(grip.geometry(), material)); this.stick.position.set(0.56, -0.31, -0.24);
+    this.stick.add(new Mesh(grip.geometry(), material)); this.stick.position.set(0.335, -0.395, -0.42);
     const lev = new Parts(); lev.box(0.012, 0.09, 0.012, place(0, 0.045, 0), STEEL, 0.002).cylinder(0.018, 0.05, place(0, 0.1, 0, 0, 0, Math.PI / 2), BLACK, 18, 0.004);
-    this.throttle.add(new Mesh(lev.geometry(), material)); this.throttle.position.set(-0.56, -0.312, -0.4);
+    this.throttle.add(new Mesh(lev.geometry(), material)); this.throttle.position.set(-0.36, -0.34, -0.42);
+    // Both stand on arms from the side consoles, where the pilot's hands fall and can be seen.
+    for (const s of [-1, 1]) { p.box(0.17, 0.035, 0.1, place(0.395 * s, -0.415, -0.42), DASH, 0.008); p.bolts([[0.44, -0.396, -0.385], [0.44, -0.396, -0.455]].map(([x, y, z]) => [x * s, y, z] as P3), [0, 1, 0]); }
+    p.box(0.07, 0.062, 0.13, place(-0.36, -0.372, -0.42), BLACK, 0.012).box(0.014, 0.003, 0.1, place(-0.36, -0.34, -0.42), STEEL, 0.001);
+    for (const [side, s] of [['L', -1], ['R', 1]] as const) {
+      const foot = new Parts().box(0.1, 0.012, 0.25, place(0, 0, -0.02, 0.14), STEEL, 0.003).box(0.1, 0.03, 0.012, place(0, 0.004, 0.1, 0.14), BLACK, 0.003); for (let i = 0; i < 5; i++) foot.box(0.085, 0.004, 0.012, place(0, 0.0075 + (0.05 - i * 0.04) * -0.14, 0.03 - i * 0.04, 0.14), BLACK, 0.001);
+      this.pedals[side].add(new Mesh(foot.geometry(), material)); this.pedals[side].position.set(0.13 * s, -1.0, -0.5); p.box(0.03, 0.03, 0.5, place(0.13 * s, -1.05, -0.52), FRAME, 0.004); this.group.add(this.pedals[side]);
+    }
 
     // Working switches: levers for things that stay on, buttons for things that step.
     const lever = new Parts().turned([[0.0032, 0], [0.0042, 0.018], [0.0052, 0.024], [0.0036, 0.029], [0, 0.03]], place(0, 0, 0, Math.PI / 2), STEEL, 14).geometry(), button = new Parts().cylinder(0.0085, 0.01, place(0, 0, 0.004, Math.PI / 2), { colour: 0x55524a, rough: 0.6, wear: 0.9 }, 20, 0.0015).geometry();
@@ -230,11 +244,17 @@ export class Cockpit {
 
   /** Moves stick, lever and switches towards where they should be. */
   animate(dt: number, push: readonly number[], turn: readonly number[], lever: number, state: Record<Action, boolean>): void {
-    const k = 1 - Math.exp(-dt * 14), s = this.stick.rotation, t = this.throttle.rotation;
+    this.clock += dt; const k = 1 - Math.exp(-dt * 14), s = this.stick.rotation, t = this.throttle.rotation;
     s.x += (-turn[0] * -0.28 - s.x) * k; s.z += (turn[2] * 0.28 - s.z) * k; s.y += (turn[1] * 0.2 - s.y) * k;
     t.x += (0.5 - lever * 1 - Math.max(0, push[2]) * 0.05 - t.x) * k;
+    t.z += (-push[0] * 0.16 - t.z) * k;
+    for (const [side, w] of [['L', 1], ['R', -1]] as const) { const f = this.pedals[side].position; f.z += (-0.5 - turn[1] * 0.045 * w - f.z) * k; }
     for (const c of this.controls) {
-      const want = c.toggle ? (state[c.action] ? 1 : -1) : state[c.action] ? 1 : 0, u = c.lever.userData; u.at += (want - u.at) * (1 - Math.exp(-dt * 30));
+      // A command first sends the pilot's hand; the switch moves when the finger is on it.
+      const u = c.lever.userData, now = state[c.action]; if (u.asked === undefined) u.asked = u.shown = now;
+      if (now !== u.asked) { u.asked = now; if (now || c.toggle) { u.due = this.clock + TOUCH; this.touch(c.at); } }
+      if (this.clock >= (u.due ?? 0)) u.shown = c.toggle ? now : this.clock < (u.due ?? 0) + 0.12 && u.due !== undefined;
+      const want = c.toggle ? (u.shown ? 1 : -1) : u.shown ? 1 : 0; u.at += (want - u.at) * (1 - Math.exp(-dt * 30));
       c.lever.quaternion.copy(u.rest); c.lever.position.copy(u.home);
       if (c.toggle) c.lever.rotateX(-u.at * 0.42); else c.lever.translateZ(-u.at * 0.004);
     }
