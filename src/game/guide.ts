@@ -1,7 +1,7 @@
-import { body } from '../data/bodies';
+import { body, type BodyData } from '../data/bodies';
 import { angle, cross, dot, len, sub, unit } from '../math/vec';
 import { bottomless } from '../sim/hull';
-import { arrivalHeight, carried, cruiseFloor, JUMP_MIN, LANDABLE, landReach, type Ship, type World } from '../sim/ship';
+import { arrivalHeight, cruiseFloor, JUMP_MIN, LANDABLE, landReach, type Ship, type World } from '../sim/ship';
 import type { Command } from '../ship/input';
 import { distanceText, speedText } from '../text';
 
@@ -20,11 +20,12 @@ export function choices(ship: Ship, w: World, target: string): Choice[] {
   return [{ key: 'C', text: `Cruise to ${name}`, command: 'cruise' }, { key: 'G', text: 'Autopilot', command: 'auto' }, ...land, list];
 }
 
+const called = (b: BodyData): string => (b.id === 'moon' || b.id === 'sun' ? `the ${b.name}` : b.name);
 /** How a landing or take-off is going. */
 function groundText(ship: Ship, w: World): string {
   const p = ship.pilot!, height = distanceText(ship.nearest.height), r = ship.fromHome(w), v = sub(ship.velocity, cross(w.spin(ship.home), r)), up = unit(r), sinks = -dot(v, up);
-  if (p.stage === 'lower' && carried(ship.nearest.body)) return bottomless(ship.nearest.body) ? `Going down to the cloud tops. ${height} above them` : (p.away ?? 0) > 5 ? `Flying to dry land, ${distanceText(p.away!)} off. ${height} up` : `Going down through the air on the drive. ${height} to the ground`;
-  if (p.stage === 'lower') return `Going down to a low orbit. ${height} to the ground`;
+  if (p.stage === 'lower') return bottomless(ship.nearest.body) ? `Going down to the cloud tops. ${height} above them` : (p.away ?? 0) > 15 ? `Flying to dry land, ${distanceText(p.away!)} off. ${height} up` : `Going down on the drive. ${height} to the ground`;
+  if (p.next) return `Climbing away from ${called(ship.nearest.body)}, then on to ${called(body(p.next.target))}. ${height} up`;
   if (p.stage === 'climb') return `Climbing to orbit. ${height} up`;
   if (p.level && (p.away ?? 0) > 0.05) return `Flying to flat ground, ${distanceText(p.away!)} off. ${height} up`;
   return p.level ? `Landing. ${height} up, sinking at ${Math.max(0, sinks * 1000).toFixed(sinks < 0.01 ? 1 : 0)} m/s` : `Braking. ${speedText(len(v))} over the ground, ${height} up`;
@@ -39,7 +40,8 @@ export function nextStep(ship: Ship, w: World, target: string): string | null {
   if (ship.liningUp) return `Turning to ${name}. Cruise starts by itself`;
   if (near) return ship.cruising ? `You are there. Press C to go into orbit round ${name}` : null;
   const b = ship.nearest.body, floor = cruiseFloor(b);
-  if (!ship.cruising && ship.nearest.height < floor) return `Too low to cruise. Point the nose up and hold W until ${distanceText(floor)}`;
+  if (ship.mustClimb) return `Press C to climb away from ${called(b)} and cruise to ${name}`;
+  if (!ship.cruising && ship.nearest.height < floor) return `Too low to cruise. Turn away from ${called(b)}, then hold W until ${distanceText(floor)}`;
   if (!ship.cruising) return `Press C to cruise to ${name}`;
   // `course` goes round whatever stands in the way, so following it is always safe.
   const way_ = ship.course(target, w), round = angle(way_, to) > 0.1 ? `, round ${b.name} first` : '', [x, y, z] = ship.inShip(way_), off = Math.atan2(Math.hypot(x, y), z) * 180 / Math.PI;

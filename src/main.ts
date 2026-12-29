@@ -13,10 +13,11 @@ import { Hud } from './ship/hud';
 import { Input, type Command } from './ship/input';
 import { present } from './ship/model';
 import { pilot, PILOTS } from './data/crew';
-import { Cabin } from './ship/sound';
+import { Cabin, SETTLES } from './ship/sound';
 import { ShipView, VIEWS, type View } from './ship/view';
 import { LocalWorld } from './sim/galaxy';
 import { at, move } from './sim/position';
+import { timeToTouch } from './sim/landing';
 import { arrivalHeight, cruiseFloor, LANDABLE, landReach, MAIN, Ship, type NoJump } from './sim/ship';
 import { PC_KM } from './sim/units';
 import { bottomless, HULL_CAUTION, HULL_LIMIT, LOSS_TEXT } from './sim/hull';
@@ -181,7 +182,7 @@ async function start(): Promise<void> {
   const hud = new Hud((id) => { if (home.open) { play(id); return; } target = id; hud.say(`Destination: ${body(id).name}. Press C to cruise, or G for autopilot.`); }, (c) => command(c as Command));
 
   // Browsers only allow sound after a key or click.
-  const wake = () => { if (audio) { void audio.resume(); return; } audio = new AudioContext(); sound = new Cabin(audio); sound.muted = muted; };
+  const wake = () => { if (audio) { void audio.resume(); return; } audio = new AudioContext(); sound = new Cabin(audio); sound.muted = muted; void sound.fetchRecordings('/sounds'); };
   addEventListener('pointerdown', wake); addEventListener('keydown', wake);
   document.addEventListener('visibilitychange', () => { if (audio) void (document.hidden ? audio.suspend() : audio.resume()); });
 
@@ -202,13 +203,13 @@ async function start(): Promise<void> {
       else if (b.kind === 'star') hud.say(`${body(b.id).name} has no ground, and its heat would destroy the ship. Choose a planet or a moon to land.`);
       else if (!LANDABLE.has(b.id) || ship.home !== b.id || ship.nearest.height > landReach(b)) hud.say(`Too far away to land. Press G to go to ${named(target)} first.`);
       else if (!u.mapped(b.id)) hud.say('The map of the ground is still loading. Try again in a moment.');
-      else if (ship.land()) { scan.stop(); u.clock.warp = 1; hud.say(bottomless(b) ? `${named(b.id)} has no ground. The drive will hold you over its clouds.` : `Landing on ${named(b.id)}. Touch the controls to take over.`); }
+      else if (ship.land(world)) { scan.stop(); u.clock.warp = 1; hud.say(bottomless(b) ? `${named(b.id)} has no ground. The drive will hold you over its clouds.` : `Landing on ${named(b.id)}. Touch the controls to take over.`); }
       hud.hidePrompt();
     }
     if (c === 'cruise') {
       const there = ship.home === target && ship.nearest.height < body(target).meanRadius * 1.4;
       if (ship.cruising || ship.jumping) { const drop = ship.jumping; ship.release(); if (!drop) ship.setCruise(false, world); }
-      else if (ship.liningUp) { ship.aim = null; hud.say('Cruise cancelled', 2); }
+      else if (ship.liningUp || ship.pilot?.next) { ship.aim = null; ship.release(); hud.say('Cruise cancelled', 2); }
       else { ship.release(); if (there ? ship.setCruise(true, world) : ship.lineUp(target)) u.clock.warp = 1; }
       hud.hidePrompt();
     }
@@ -285,7 +286,7 @@ async function start(): Promise<void> {
 
     for (const e of ship.events.splice(0)) {
       if (e.kind === 'cruise on' || e.kind === 'cruise off') { sound?.relay(); sound?.thud(0.5); }
-      if (e.kind === 'too low') { const f = distanceText(e.value); hud.say(`Cruise needs ${f} of height above ${ship.nearest.body.name}. ${ship.cruising ? '' : 'Climb with the engine first.'}`); }
+      if (e.kind === 'too low') { const f = distanceText(e.value); hud.say(`Cruise needs ${f} of height above ${ship.nearest.body.name}. ${ship.cruising ? '' : `Turn away from ${named(ship.nearest.body.id)}, then hold W.`}`); }
       if (e.kind === 'charge') { sound?.relay(); hud.say(`Charging jump to ${body(target).name}`, 4); }
       if (e.kind === 'jump') { sound?.thud(1.1); hud.say('Jump', 2); }
       if (e.kind === 'jump over') { sound?.thud(0.9); sound?.relay(); if (!e.value) hud.say('Jump stopped. You are between the stars.'); }
@@ -312,12 +313,14 @@ async function start(): Promise<void> {
     if (!travelling && onTrip && !ship.hull.lost) { const text = finish('stopped'); if (text) hud.say(text, 7); }
     for (const e of raid.events.splice(0)) {
       if (e === 'start') { onTrip = target; hud.say(ship.pilot ? 'Dodge with the arrow keys or W A S D. Hold Space to shoot.' : 'W A S D to dodge, Space to shoot. Arrow keys steer.', 6); }
-      if (e === 'shot') sound?.gun();
+      if (e === 'shot') { sound?.gun(); view.jolt(3); }
       if (e === 'raider down') { sound?.explosion(); view.jolt(7); ship.hull.sound = Math.min(1, ship.hull.sound + REPAIR); hud.say('Raider destroyed. Hull repaired a little.', 2); }
       if (e === 'aliens') { hud.say('Raiders ahead. Keep moving. T switches target.', 4); sound?.warn(); }
       if (e === 'gone') hud.say('They are leaving', 3);
-      if (e === 'near') sound?.relay();
-      if (e === 'rock' || e === 'bolt') { ship.hull.hurt(DAMAGE[e] * LEVELS[raid.level].damage, 'struck'); sound?.thud(e === 'rock' ? 1.6 : 1); view.jolt(e === 'rock' ? 26 : 14); }
+      if (e === 'near') sound?.whoosh();
+      if (e === 'tap' && !ship.hull.lost) { sound?.struck(0.45); view.jolt(9); }
+      if (e === 'knock' && !ship.hull.lost) { sound?.struck(0.75, true); view.jolt(16); }
+      if (e === 'rock' || e === 'bolt') { ship.hull.hurt(DAMAGE[e] * LEVELS[raid.level].damage, 'struck'); sound?.struck(e === 'rock' ? 1 : 0.6, e === 'rock'); view.jolt(e === 'rock' ? 26 : 14); }
     }
     hud.raid(travelling && action ? { hull: ship.hull.sound, score: raid.tally.score, hot: raid.hot } : null);
     const hull = ship.hull, b = body(ship.home);
@@ -364,7 +367,9 @@ async function start(): Promise<void> {
     const busy = !!hud.open || settle || !!scan.target || !!hull.lost, way = !busy && !ship.pilot && !ship.jumping && (ship.liningUp || (ship.cruising && !ship.holding)) && !(ship.home === target && ship.nearest.height < arrivalHeight(body(target)) * 1.5) ? ship.course(target, world) : null;
     hud.aim(way, raid.power > 0.5 && action ? null : ship.forward, u.camera);
     hud.offer(!busy && (input.idle < 15 || (ship.cruising && !ship.pilot) || ship.liningUp || ship.grounding || !!ship.landed) ? choices(ship, world, target) : []);
-    sound?.update({ main: ship.out.main, jets: Math.max(ship.out.side, ship.out.turn * 0.6), cruise: ship.cruising ? 1 : 0, jump: ship.jumping ? 1 : ship.charge * 0.8, pace: Math.min(1, Math.max(0, Math.log10(Math.max(1, ship.cruiseSpeed)) / 8)), inside: view.inside || view.mode === 'nose', alarm: (low || hull.skin > HULL_CAUTION) && !hull.lost, air: hull.lost ? 0 : Math.min(1, Math.sqrt((ship.air * (len(ship.wind) * 1000) ** 2) / 2 / 8000)) });
+    // The recording starts so that its engines ease off as the feet touch.
+    if (ship.settling !== null && !settle && timeToTouch(ship.settling) < SETTLES) sound?.land(); else if (ship.settling === null && !ship.landed) sound?.stopLanding();
+    sound?.update({ main: hull.lost ? 0 : ship.out.main, jets: hull.lost ? 0 : Math.max(ship.out.side, ship.out.turn * 0.6), cruise: ship.cruising && !hull.lost ? 1 : 0, jump: ship.jumping ? 1 : ship.charge * 0.8, pace: Math.min(1, Math.max(0, Math.log10(Math.max(1, ship.cruiseSpeed)) / 8)), inside: view.inside || view.mode === 'nose', alarm: (low || hull.skin > HULL_CAUTION) && !hull.lost, air: hull.lost ? 0 : Math.min(1, Math.sqrt((ship.air * (len(ship.wind) * 1000) ** 2) / 2 / 8000)) });
   }
   requestAnimationFrame(frame);
   Object.assign(window, { sim: { home, goHome, play, raid, u, STARS, scan, log, moor, ship, view, hud, world, command, tick, board, sunward, over, along, spot, stand, star, place, views, at, pace, cruiseFloor, Cabin, get target() { return target; }, bare: (v: boolean) => { u.overlay = v ? null : view; }, run: (v: boolean) => { running = v; if (!v) u.setScale(1); }, zoom: (v: number) => { u.camera.fov = v; u.camera.updateProjectionMatrix(); } } });

@@ -7,3 +7,5 @@ public/data
 
 # Its licence allows use in a game, but not handing out the file.
 public/ships/sparrow.glb
+# The same goes for these recordings, by Epic Stock Media, SoundReality, Floraphonic, JCI21 and LordSonny.
+public/sounds/*.mp3

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BODIES, body } from '../../src/data/bodies';
-import { add, angle, dot, len, mul, sub, unit, type V3 } from '../../src/math/vec';
+import { nextStep } from '../../src/game/guide';
+import { add, angle, cross, dot, len, mul, sub, unit, type V3 } from '../../src/math/vec';
 import { Clock } from '../../src/sim/clock';
 import { LocalWorld } from '../../src/sim/galaxy';
 import { galaxy } from './catalogue';
@@ -111,8 +112,20 @@ describe('autopilot', () => {
   it('a pilot who steers off the course is left alone', () => {
     const { s, run } = setup('earth', [1, 0, 0], 408); s.lineUp('moon'); run(12); run(3, { push: [0, 0, 0], turn: [0, 1, 0] }); run(1); const f = s.forward; run(2); expect(s.holding).toBe(false); expect(angle(f, s.forward)).toBeLessThan(0.02);
   });
-  it('will not line up under the floor, and steering cancels it', () => {
-    const a = setup('earth', [1, 0, 0], 100); expect(a.s.lineUp('moon')).toBe(false); expect(a.s.liningUp).toBe(false);
+  for (const [from, high, to] of [['saturn', 1360, 'titan'], ['saturn', 300, 'titan'], ['jupiter', 1000, 'io'], ['earth', 145, 'moon'], ['earth', 3, 'moon'], ['mars', 40, 'earth'], ['moon', 5, 'earth'], ['titan', 40, 'saturn']] as [string, number, string][]) for (const auto of [false, true]) {
+    it(`climbs clear by itself from ${high} km over ${from}, then sets off for ${to}, ${auto ? 'on autopilot' : 'on cruise'}, even with W held`, () => {
+      const { s, w, run } = setup(from, [1, 0.2, 0.3], high); if (from === 'titan' || high === 3) s.velocity = cross(w.spin(from), s.fromHome(w)); /* deep in air nothing flies at orbital speed */ if (auto) s.goTo(to); else expect(s.lineUp(to)).toBe(true);
+      expect(nextStep(s, w, to)).toMatch(/^Climbing away from/); let load = 0;
+      const t = run(400, { push: [0, 0, 1], turn: [0, 0, 0] }, 1 / 30, () => { load = Math.max(load, s.hull.load); return !s.grounding; });
+      expect(t).toBeLessThan(240); expect(s.nearest.height).toBeGreaterThan(cruiseFloor(body(from))); expect(auto ? s.pilot?.target : s.aim).toBe(to);
+      run(40, HANDS_OFF, 1 / 30); expect(s.cruising || !!s.jumping || s.events.some((e) => e.kind === 'arrived')).toBe(true); expect(s.hull.sound).toBe(1); expect(load).toBeLessThan(5); expect(s.events.some((e) => e.kind === 'too low' || e.kind === 'taken over')).toBe(false);
+      console.log(`${from} ${high} km ${auto ? 'G' : 'C'}: clear after ${t.toFixed(0)} s, load ${load.toFixed(1)}`);
+    });
+  }
+  it('gives the controls back when the pilot steers during that climb', () => {
+    const { s, run } = setup('saturn', [1, 0, 0], 1360); s.lineUp('titan'); run(0.2, { push: [0, 0, 0], turn: [0, 1, 0] }); expect(s.pilot).toBeNull(); expect(s.liningUp).toBe(false);
+  });
+  it('steering cancels lining up', () => {
     const b = setup('earth', [1, 0, 0], 408); b.s.lineUp('moon'); b.run(0.2, { push: [0, 0, 0], turn: [0, 1, 0] }); expect(b.s.liningUp).toBe(false); expect(b.s.cruising).toBe(false);
   });
   it('lets go when the pilot steers', () => {

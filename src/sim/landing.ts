@@ -10,7 +10,11 @@ const LEVEL = 0.06, AGAIN = 0.15;
 /** Height kept while braking: this much, and more the faster the ground goes by, km and seconds. */
 const CLEAR = 2, LEAD = 12;
 /** Fastest and slowest sinking on the last stretch, and how hard it is slowed, km/s and km/s^2. */
-const SINK = 0.16, TOUCH = 0.0015, SLOWING = 0.004, SMALL = 0.008;
+const SINK = 0.25, TOUCH = 0.0015, SLOWING = 0.004, FIRM = 0.007;
+/** Close to the ground the sinking speed falls with the height, by this share a second, so that the end is gentle. */
+const FLARE = 0.4;
+/** Seconds until the feet touch, `h` km up on that last, gentle part of a landing. Higher up it is an underestimate. */
+export const timeToTouch = (h: number): number => Math.log1p((h * FLARE) / TOUCH) / FLARE;
 /** Of the engine's power, what guidance counts on, km/s^2. The rest is for surprises. */
 const BRAKE = 0.0185, NUDGE = 0.006;
 
@@ -45,13 +49,13 @@ const CROSS = 0.1, GLIDE = 0.5, OVER = 1.5;
 
 /** Push wanted on the way down, km/s^2, J2000 axes: first the sideways speed goes, then the height. `to` leads along the ground to the chosen spot, km. */
 export function sink(o: Over, level: boolean, to: V3 = [0, 0, 0]): V3 {
-  // The small thrusters carry the ship as well as slow it, so heavier worlds leave less for slowing. From high up it may sink faster.
-  const slow = level ? Math.min(SLOWING, Math.max(0.001, (SMALL - o.hold) * 0.75)) : SLOWING, fast = Math.max(SINK, o.height * 0.03), dive = Math.max(0.25, o.height * 0.008);
+  // The engine carries the ship as well as slows it, so heavier worlds leave less for slowing. From high up it may sink faster.
+  const slow = level ? Math.min(FIRM, Math.max(0.001, (BRAKE * 0.95 - o.hold) * 0.7)) : SLOWING, fast = Math.max(SINK, o.height * 0.03), dive = Math.max(0.25, o.height * 0.008);
   const rise = dot(o.slip, o.up), off = level ? len(to) : 0, go = off > 1e-6 ? mul(to, Math.min(CROSS, off / 3, Math.sqrt(NUDGE * off)) / off) : ([0, 0, 0] as V3);
   const side = sub(sub(o.slip, mul(o.up, rise)), go), s = len(side), above = off < 0.015 ? 0 : Math.min(OVER, off * GLIDE), left = o.height - above;
-  const keep = CLEAR + LEAD * s, rate = level ? (above && left < 0 ? Math.min(0.05, -left * 0.2) : -clamp(Math.sqrt(2 * slow * Math.max(0, left)), above ? 0 : TOUCH, fast)) : clamp((keep - o.height) * 0.08 - LEAD * BRAKE * 0.9, -Math.min(dive, Math.sqrt(2 * SLOWING * Math.max(0, o.height - CLEAR / 2))), 0.3); // never faster than it can stop from
+  const keep = CLEAR + LEAD * s, rate = level ? (above && left < 0 ? Math.min(0.05, -left * 0.2) : -clamp(Math.min(Math.sqrt(2 * slow * Math.max(0, left)), above ? Infinity : left * FLARE + TOUCH), above ? 0 : TOUCH, fast)) : clamp((keep - o.height) * 0.08 - LEAD * BRAKE * 0.9, -Math.min(dive, Math.sqrt(2 * SLOWING * Math.max(0, o.height - CLEAR / 2))), 0.3); // never faster than it can stop from
   // On the curve the slowing itself is asked for too, or the speed would always lag behind it.
-  const slowing = level && rate > -fast && rate < -TOUCH ? slow * clamp(rise / rate, 0, 1.5) : 0;
+  const slowing = level && rate > -fast && rate < -TOUCH ? Math.min(slow, above ? slow : -rate * FLARE) * clamp(rise / rate, 0, 1.5) : 0;
   const lift = clamp((rate - rise) / (level ? 0.8 : 2) + slowing + o.hold, -NUDGE, BRAKE * 0.95); // height comes first; near orbital speed the ship hardly falls, so it is pushed down
   const most = level ? NUDGE : Math.sqrt(BRAKE ** 2 - lift ** 2), brake = Math.min(most, s / 1.5);
   return add(mul(o.up, lift), s > 1e-9 ? mul(side, -brake / s) : [0, 0, 0]);

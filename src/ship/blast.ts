@@ -45,6 +45,18 @@ export function shotWave(rate: number, seed: number): Float32Array[] {
   return finish([d], rate, 0.9);
 }
 
+/** A rock breaking on the hull, as heard inside: the blow, plates and frames ringing with it, then splinters rattling along the skin. */
+export function strikeWave(rate: number, seed: number): Float32Array[] {
+  const rnd = random(seed), n = Math.floor(rate * 1.5), d = new Float32Array(n), body = dull(rate), deep = dull(rate), grit = dull(rate);
+  for (let i = 0; i < n; i++) {
+    const t = i / rate, x = rnd() * 2 - 1, y = rnd() * 2 - 1, rise = Math.min(1, t / 0.001);
+    d[i] = Math.tanh((x * Math.exp(-t / 0.004) * 0.7 + body(x, 180 + 2600 * Math.exp(-t / 0.03)) * Math.exp(-t / 0.07) * 5 + deep(y, 75) * Math.exp(-t / 0.16) * 16) * 1.5 * rise) + (x - grit(x, 1400)) * 0.1 * Math.exp(-t / 0.12) * rise;
+  }
+  for (const [v, base, life] of [[0.3, 118, 0.3], [0.2, 236, 0.2], [0.12, 540, 0.13]]) clank(d, rate, 0.002, base * (0.9 + rnd() * 0.2), v, life, rnd);
+  for (let k = 0; k < 12; k++) clank(d, rate, 0.08 + rnd() ** 1.6 * 0.8, 700 + rnd() * 1800, 0.09 * (0.3 + rnd() * 0.7), 0.012 + rnd() * 0.02, rnd);
+  return finish([d], rate, 0.95);
+}
+
 /** A raider going up: several bursts tumbling over each other, a boiling roar that dulls as it dies, then crackle and torn metal. Two ears, each with noise of its own. */
 export function blastWave(rate: number, seed: number): Float32Array[] {
   const rnd = random(seed), n = Math.floor(rate * 4.2);

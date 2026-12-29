@@ -9,7 +9,7 @@ export interface Bit { x: number; y: number; z: number; vx: number; vy: number; 
 /** What a trip has brought so far. */
 export interface Tally { score: number; raiders: number; rocks: number; dodged: number }
 export const POINTS = { raider: 100, rock: 20, dodge: 5 };
-export type RaidEvent = 'shot' | 'raider down' | 'rock down' | 'start' | 'rock' | 'bolt' | 'near' | 'aliens' | 'gone' | 'fire';
+export type RaidEvent = 'shot' | 'raider down' | 'rock down' | 'start' | 'rock' | 'bolt' | /** Something struck, but did no harm: too soon after the last hit, or with the drive off, when nobody can dodge. */ 'knock' | /** The same, of an alien shot. */ 'tap' | 'near' | 'aliens' | 'gone' | 'fire';
 
 /** How far the ship can slide from the middle of its lane, and how it moves there. */
 export const LANE = { x: 30, y: 20 };
@@ -38,6 +38,8 @@ export interface Hold { /** On the way somewhere. */ travelling: boolean; /** Fa
 export class Raid {
   x = 0; y = 0; vx = 0; vy = 0;
   rocks: Rock[] = []; aliens: Alien[] = []; bolts: Bolt[] = [];
+  /** Mouth of the gun on the right, metres; the other mirrors it. */ gun: readonly [number, number, number] = [1.15, -0.55, -1.5];
+  /** The latest shot: seconds since, from which side, and how many there have been. */ shot = { age: 9, side: 1, count: 0 };
   shots: Shot[] = []; bursts: Burst[] = []; bits: Bit[] = [];
   tally: Tally = { score: 0, raiders: 0, rocks: 0, dodged: 0 };
   /** 0 to 1. At 1 the guns stop until they have cooled. */ heat = 0; hot = false;
@@ -60,7 +62,7 @@ export class Raid {
 
   /** `steer` is -1 to 1 right and up. `trouble` false gives the travelling look with nothing to dodge. */
   update(dt: number, steer: { x: number; y: number }, hold: Hold, trouble = true, fire = false): void {
-    this.armed = trouble && hold.travelling;
+    this.shot.age += dt; this.armed = trouble && hold.travelling;
     this.power += ((hold.travelling ? 1 : 0) - this.power) * (1 - Math.exp(-dt * (hold.travelling ? 1.1 : 2)));
     if (!hold.travelling && this.power < 0.002) this.power = 0;
     this.flow += dt * 190 * (0.25 + 0.75 * this.power);
@@ -100,7 +102,7 @@ export class Raid {
     }
   }
 
-  private hit(kind: 'rock' | 'bolt'): void { if (this.safe > 0 || !this.armed) return; this.safe = LEVELS[this.level].rest; this.flash = 1; this.events.push(kind); }
+  private hit(kind: 'rock' | 'bolt'): void { if (this.safe > 0 || !this.armed) { this.flash = Math.max(this.flash, 0.4); this.events.push(kind === 'rock' ? 'knock' : 'tap'); return; } this.safe = LEVELS[this.level].rest; this.flash = 1; this.events.push(kind); }
   /** Where along this frame something passed the ship, checked on the way so that nothing fast slips through. */
   private miss(o: { x: number; y: number; z: number; vx: number; vy: number; vz: number }): number {
     const back = o.z / o.vz;
@@ -133,8 +135,8 @@ export class Raid {
     this.nextShot = Math.max(0, this.nextShot - dt);
     if (!fire || this.hot || this.nextShot > 0) return;
     this.nextShot = SHOT_GAP; this.left = !this.left; this.heat += GUN_HEAT + SHOT_GAP * GUN_COOL; if (this.heat >= 1) this.hot = true;
-    const side = this.left ? -1.15 : 1.15, x = this.x + side, y = this.y - 0.55, z = -1.5, to = this.lock ? this.lead(this.lock, 'size' in this.lock ? this.lock.vz : 0) : { x: this.x, y: this.y, z: -260 }, t = (z - to.z) / SHOT_SPEED;
-    this.shots.push({ x, y, z, vx: (to.x - x) / t + this.span(-1.5, 1.5), vy: (to.y - y) / t + this.span(-1.5, 1.5), vz: -SHOT_SPEED, age: 0 }); this.events.push('shot');
+    const side = this.left ? -1 : 1, x = this.x + side * this.gun[0], y = this.y + this.gun[1], z = this.gun[2], to = this.lock ? this.lead(this.lock, 'size' in this.lock ? this.lock.vz : 0) : { x: this.x, y: this.y, z: -260 }, t = (z - to.z) / SHOT_SPEED;
+    this.shots.push({ x, y, z, vx: (to.x - x) / t + this.span(-1.5, 1.5), vy: (to.y - y) / t + this.span(-1.5, 1.5), vz: -SHOT_SPEED, age: 0 }); this.events.push('shot'); this.shot = { age: 0, side, count: this.shot.count + 1 };
   }
 
   private flyShots(dt: number): void {
@@ -174,11 +176,16 @@ export class Raid {
     for (let i = 0; i < n; i++) { const a = this.span(0, 6.283), v = this.span(6, 26); this.bits.push({ x, y, z, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: vz + this.span(20, 70) * (wreck ? 0.3 : 1), size: size * this.span(0.04, 0.13), shape: Math.floor(this.rnd() * 4), turn: a, age: 0, wreck }); }
   }
 
+  /** A rock breaks on the hull, and its splinters fly off ahead and to the sides. */
+  private shatter(r: Rock): void {
+    for (let i = 0; i < 10; i++) { const a = this.span(0, 6.283), v = this.span(5, 22); this.bits.push({ x: this.x + Math.cos(a) * 2.5, y: this.y + Math.sin(a) * 2, z: -5, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: -this.span(6, 30), size: r.size * this.span(0.03, 0.09), shape: r.shape, turn: a, age: 0, wreck: false }); }
+  }
+
   private flyRocks(dt: number): void {
     this.rocks = this.rocks.filter((r) => {
       const before = r.z; r.x += r.vx * dt; r.y += r.vy * dt; r.z += r.vz * dt; r.turn += r.rate * dt;
       const t = -r.z / r.vz; r.threat = this.armed && t > 0 && t < 4 && Math.hypot(r.x + r.vx * t - this.x, r.y + r.vy * t - this.y) < r.size + SHIP_SIZE + 0.8;
-      if (before < 0 && r.z >= 0) { const d = this.miss(r) - r.size * 0.92 - SHIP_SIZE; if (d < 0) { this.hit('rock'); return false; } if (d < 12) { this.dodge(); if (d < 4) this.events.push('near'); } }
+      if (before < 0 && r.z >= 0) { const d = this.miss(r) - r.size * 0.92 - SHIP_SIZE; if (d < 0) { this.hit('rock'); this.shatter(r); return false; } if (d < 12) { this.dodge(); this.events.push('near'); } }
       return r.z < 60;
     });
   }
