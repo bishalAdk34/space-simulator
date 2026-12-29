@@ -38,6 +38,12 @@ Pick one under Ships on the home screen. The Star Sparrow model is not in this r
 node scripts/ship.mjs downloaded.glb public/ships/sparrow.glb
 ```
 
+## Real ground on Earth
+
+Below 150 km over Earth the game fetches cloudless satellite photos of the ground under the ship, up to 10 metres to a pixel, from the free map server of EOX: about 1 to 4 MB for a landing. The server sees which part of the Earth the ship is over, and the player's internet address, like any web server. Without a connection the 500 m map in the game is used instead.
+
+Photos: [Sentinel-2 cloudless](https://cloudless.eox.at) by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016), CC BY 4.0. The credit shown on screen while they are in view is part of the licence, so keep it. The code is in `src/render/photos.ts`.
+
 ## Recorded sounds
 
 Five recordings are not in this repository either. Put your own copies in `public/sounds`; without them the game uses its generated sounds.

@@ -6,23 +6,27 @@ import { CloseGround, GROUND_GLSL, SOILS } from './ground';
 import { CLOSE_CALL } from './globe';
 import { datum, Surface, SURFACE_GLSL, type Depth, type Light, type Shared } from './surface';
 import { HILLSIDE } from './terrain';
-import { TILES_GLSL, TileWindow } from './tiles';
+import { PHOTO_GLSL, PHOTO_ROWS, Photos } from './photos';
+import { PACKED_TILES_GLSL, TILES_GLSL, TileWindow } from './tiles';
 
 const AIR = airGlsl(EARTH_AIR);
 
 const LIGHT = /* glsl */ `${AIR}
   ${marchGlsl(EARTH_AIR)}
-  uniform sampler2D uDay, uNight, uClouds, uWater, uDayTiles, uDayReady, uCloudTiles, uCloudReady, uNightTiles, uNightReady;
+  uniform sampler2D uDay, uNight, uClouds, uWater, uDayTiles, uDayReady, uCloudTiles, uCloudReady, uNightTiles;
+  uniform vec4 uNightReady[16]; // not a texture: with the photos there are 16, as many as every card takes
   uniform vec4 uDayFrame, uCloudFrame, uNightFrame;
   uniform float uDayScale;
   uniform bool uFineClouds;
   ${TILES_GLSL}
+  ${PACKED_TILES_GLSL}
   const float CLOUD_KM = 6.0; // typical mid-level cloud top
   uniform float uOver; // 0 once the ship is below the clouds, which are painted flat and part for it
   vec3 gLean = vec3(0.0); float gTone = 1.0, gShade = 1.0;
   ${GROUND_GLSL}
   #ifdef HILLS
     ${HILLSIDE}
+    ${PHOTO_GLSL}
   #endif
 
   float cloud(vec2 uv, vec2 dx, vec2 dy, float blur) {
@@ -52,6 +56,19 @@ const LIGHT = /* glsl */ `${AIR}
       vec3 day = vec3(0.0), fine = tile(uDayTiles, uDayReady, uDayFrame, uv, dx, dy, wd).rgb;
       if (wd < 1.0) day = textureGrad(uDay, uv, dx, dy).rgb;
       day = mix(day, fine, wd);
+      #ifdef HILLS
+        if (uPhotoOn > 0.5) {
+          vec2 off = fromHere(h.p), px = dFdx(off), py = dFdy(off);
+          vec4 all = photo(0, off, px, py, ${PHOTO_ROWS[0]}, 0.0), mid = photo(1, off, px, py, ${PHOTO_ROWS[1]}, 0.0), near = photo(2, off, px, py, ${PHOTO_ROWS[2]}, 0.0);
+          if (all.a > 0.0) {
+            vec3 wide = photo(0, off, px, py, ${PHOTO_ROWS[0]}, 5.0).rgb, sharp = mix(mix(all.rgb, mid.rgb, mid.a), near.rgb, near.a); // 5 halvings: about the 5 km of a point of the map
+            // Brightness is the map's. So is the hue where the photo is overexposed, as over deserts; elsewhere the photo keeps most of its own, or roofs in a forest would be green.
+            vec3 far = textureLod(uDay, uv, 0.0).rgb, eye = vec3(0.2126, 0.7152, 0.0722); float lost = smoothstep(0.4, 0.8, max(wide.r, max(wide.g, wide.b)));
+            vec3 gain = mix(vec3(dot(far, eye) / max(dot(wide, eye), 0.015)), far / max(wide, 0.015), mix(0.25, 1.0, lost));
+            day = mix(day, min(sharp * min(gain, 4.0), 1.0), all.a);
+          }
+        }
+      #endif
       // Coastlines at 500 m: Blue Marble paints open water one dark blue, so the tiles themselves say where water is.
       float water = mu0 < -0.1 ? 0.0 : textureGrad(uWater, uv, dx, dy).r, blue = 1.0 - smoothstep(0.012, 0.05, day.r + 0.4 * day.g);
       if (wd > 0.0 && blue > 0.0 && mu0 > -0.1) water = mix(water, blue * smoothstep(0.02, 0.4, textureGrad(uWater, uv, dx * 4.0 + vec2(1e-3, 0.0), dy * 4.0 + vec2(0.0, 2e-3)).r), wd);
@@ -123,20 +140,23 @@ export class EarthSurface extends Surface {
   private readonly day: TileWindow;
   private readonly cloud: TileWindow | null;
   private readonly night: TileWindow;
+  readonly photos: Photos;
 
   constructor(body: BodyData, maps: EarthMaps, fineClouds: boolean, shared: Shared, depth: Depth, anisotropy: number, linearFloat: boolean, steps: number) {
     super(body, shared, depth);
     this.day = new TileWindow('/data/earth_day.tiles', 4, true, anisotropy);
     this.cloud = fineClouds ? new TileWindow('/data/earth_clouds.tiles', 1, false, anisotropy) : null;
     this.night = new TileWindow('/data/earth_night.tiles', 1, false, anisotropy);
+    this.photos = new Photos(anisotropy);
     const c = this.cloud ?? this.day;
     Object.assign(this.u, {
       ...airUniforms(EARTH_AIR, linearFloat),
       uDay: { value: maps.day }, uNight: { value: maps.night }, uClouds: { value: maps.clouds }, uWater: { value: maps.water },
       // Blue Marble is processed for looks. This brings the Sahara to its measured reflectance of about 0.4 and fresh snow to 0.8.
       uDayScale: { value: 0.9 }, uOver: { value: 1 }, uFineClouds: { value: fineClouds },
-      uNightTiles: this.night.uniforms.map, uNightReady: this.night.uniforms.ready, uNightFrame: this.night.uniforms.frame,
+      uNightTiles: this.night.uniforms.map, uNightReady: this.night.uniforms.packed, uNightFrame: this.night.uniforms.frame,
       uDayTiles: this.day.uniforms.map, uDayReady: this.day.uniforms.ready, uDayFrame: this.day.uniforms.frame,
+      ...this.photos.uniforms,
       uCloudTiles: c.uniforms.map, uCloudReady: c.uniforms.ready, uCloudFrame: c.uniforms.frame,
     });
     this.pass(veilGlsl(EARTH_AIR), { blending: CustomBlending, blendSrc: ZeroFactor, blendDst: SrcColorFactor });
@@ -152,11 +172,11 @@ export class EarthSurface extends Surface {
     if (m.clouds) this.swap('uClouds', m.clouds);
     if (m.water) this.swap('uWater', m.water);
   }
-  get idle(): boolean { return this.day.idle && this.night.idle && (this.cloud?.idle ?? true); }
+  get idle(): boolean { return this.day.idle && this.night.idle && (this.cloud?.idle ?? true) && this.photos.idle; }
 
   refresh(l: Light, renderer: Parameters<TileWindow['update']>[0]): void {
     this.update(l); this.hills(); this.close!.update(l, datum(this.body).equator, (d) => this.heightAt(d));
     this.u.uOver.value = Math.min(1, Math.max(0, (this.altitude - Math.max(0, this.ground - this.level) - 4) / 12));
-    if (this.altitude < 9000) { const [u, v] = this.below; this.day.update(renderer, u, v); this.night.update(renderer, u, v); this.cloud?.update(renderer, u, v); }
+    if (this.altitude < 9000) { const [u, v] = this.below; this.day.update(renderer, u, v); this.night.update(renderer, u, v); this.cloud?.update(renderer, u, v); this.photos.update(renderer, u, v, this.altitude - Math.max(0, this.ground - this.level)); }
   }
 }

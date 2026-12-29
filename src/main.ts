@@ -362,6 +362,7 @@ async function start(): Promise<void> {
     u.render(settle ? Infinity : dt);
     settle = false;
     hud.update(dt, ship, world, u.camera, target, view.inside, view.inside && Math.hypot(h.yaw, h.pitch) > 0.3, input.idle, input.steer);
+    hud.photos(!hud.open && u.photographed);
     hud.guide(!hud.open && !settle && !scan.target && (ship.cruising || ship.grounding || (input.idle < 12 && (moved || !!ship.landed))) ? nextStep(ship, world, target) : null);
     // By hand, show where the nose has to go until it is there.
     const busy = !!hud.open || settle || !!scan.target || !!hull.lost, way = !busy && !ship.pilot && !ship.jumping && (ship.liningUp || (ship.cruising && !ship.holding)) && !(ship.home === target && ship.nearest.height < arrivalHeight(body(target)) * 1.5) ? ship.course(target, world) : null;
