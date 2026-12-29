@@ -106,7 +106,7 @@ async function start(): Promise<void> {
   const hire = (id: string) => view.crew.load(pilot(id)).catch((e: unknown) => { console.warn('No model for the pilot', e); return false; });
   if (!(await hire(who)) && who !== PILOTS[0].id) { who = PILOTS[0].id; await hire(who); } // without any, the pilot made in code flies
   let flown = saved.craft, hangar = false;
-  if (flown !== 'scout' && !(await view.wear(flown))) flown = 'scout';
+  if (!(await view.wear(flown)) && flown !== CRAFT[0].id) { flown = CRAFT[0].id; await view.wear(flown); } // without any, the plain hull made in code flies
   const seat = () => { ship.stands = belly(view.exterior.group) / 1000; }; seat(); u.caster = view.exterior.group;
   const raid = new Raid(); raid.level = saved.level; view.meet(raid);
   ship.assist = saved.assist;
@@ -155,18 +155,18 @@ async function start(): Promise<void> {
     const c = craft(flown);
     home.show([...CRAFT.map((k, i) => ({ text: here[i] ? k.name : `${k.name} (file missing)`, chosen: k.id === flown, off: !here[i], act: async () => {
       home.status(`Loading ${k.name}`); if (await view.wear(k.id)) { flown = k.id; seat(); save(); } else home.status(`${k.name} could not be loaded`); if (hangar && flown === k.id) void ships(i);
-    } })), { text: 'Back', act: () => menu(2) }], `${c.name}      ${c.licence ? `by ${c.by}, ${c.licence}` : c.by}`, at ?? CRAFT.findIndex((k) => k.id === flown));
+    } })), { text: 'Back', act: () => menu(2) }], `${c.name}      by ${c.by}, ${c.licence}`, at ?? CRAFT.findIndex((k) => k.id === flown));
   };
-  /** The pilots to choose from, seen through the window of the Scout: the other ships have closed cockpits. */
+  /** The pilots to choose from, seen through the window of the plain hull: the ships have closed cockpits. */
   const pilots = (at?: number) => {
-    if (!booth) { booth = view.portrait = true; Object.assign(view.orbit, { yaw: 3.25, pitch: -0.38 }); if (flown !== 'scout') void view.wear('scout'); }
+    if (!booth) { booth = view.portrait = true; Object.assign(view.orbit, { yaw: 3.25, pitch: -0.38 }); void view.wear(null); }
     const p = pilot(who);
     home.show([...PILOTS.map((k, i) => ({ text: k.name, chosen: k.id === who, act: async () => {
       home.status(`Loading ${k.name}`); const ok = await hire(k.id); if (ok) { who = k.id; save(); } if (!booth) return; pilots(i); if (!ok) home.status(`${k.name} could not be loaded`);
     } })), { text: 'Back', act: () => menu(3) }], `${p.name}      by ${p.by}, ${p.licence}`, at ?? PILOTS.indexOf(p));
   };
   /** Steps back from the window, and brings the chosen ship back. */
-  const leave = () => { if (!booth) return; booth = view.portrait = false; Object.assign(view.orbit, { yaw: 0.75, pitch: -0.1, distance: 11 }); if (flown !== 'scout') void view.wear(flown); };
+  const leave = () => { if (!booth) return; booth = view.portrait = false; Object.assign(view.orbit, { yaw: 0.75, pitch: -0.1, distance: 11 }); void view.wear(flown); };
   /** Leaves the home screen for the pilot's seat, and sets off at once if a destination was picked there. */
   const play = (to?: string) => {
     if (!home.open || fade.style.opacity === '1') return;

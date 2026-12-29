@@ -74,13 +74,13 @@ export class ShipView {
 
   /** Least light in the cabin, so that it can always be made out. */
   lift = 0;
-  private worn = 'scout';
-  /** Changes the ship seen from outside. False if its file is missing or broken; the ship then stays as it was. */
-  async wear(id: string): Promise<boolean> {
-    const c = craft(id); this.worn = c.id;
-    const m = c.file ? await loadModel(c).catch((e: unknown) => { console.warn(`No model for ${c.name}`, e); return null; }) : null;
-    if (this.worn !== c.id) { if (m) drop(m); return true; } // another was chosen meanwhile
-    if (c.file && !m) return false;
+  private worn: string | null = null;
+  /** Changes the ship seen from outside. False if its file is missing or broken; the ship then stays as it was. Null is the plain hull built in code, the only one with a window to see the pilot through. */
+  async wear(id: string | null): Promise<boolean> {
+    const c = id === null ? null : craft(id), now = c?.id ?? null; this.worn = now;
+    const m = c ? await loadModel(c).catch((e: unknown) => { console.warn(`No model for ${c.name}`, e); return null; }) : null;
+    if (this.worn !== now) { if (m) drop(m); return true; } // another was chosen meanwhile
+    if (c && !m) return false;
     this.exterior.wear(m); this.shadowsStale = true; return true;
   }
   /** Shows what the ship meets on its way. */
@@ -88,7 +88,7 @@ export class ShipView {
   /** A blow to the hull. */
   jolt(v: number): void { this.shake = Math.max(this.shake, v); }
 
-  /** Looks in at the pilot through the Scout's window, while the outside camera is on. */
+  /** Looks in at the pilot through the window of the plain hull, while the outside camera is on. */
   portrait = false;
 
   setView(mode: View): void {

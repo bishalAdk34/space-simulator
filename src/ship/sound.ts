@@ -1,4 +1,8 @@
+import { blastWave, shotWave } from './blast';
 import { random } from './material';
+
+/** Samples a second for guns and blasts: enough for a crack, and quick to work out when sound first wakes. */
+const WAVE_RATE = 32000;
 
 export interface Heard { main: number; jets: number; cruise: number; /** 0 to 1: the jump drive building up, or running */ jump: number; /** 0 to 1: air rushing past the hull */ air: number; /** 0 to 1, how far up the scale of speeds */ pace: number; inside: boolean; alarm: boolean }
 
@@ -17,16 +21,19 @@ function noise(ctx: BaseAudioContext, seconds: number, kind: 'white' | 'pink' | 
 /**
  * Everything the pilot can hear, and nothing else: fans, the hum of the power supply, pumps, engines felt through the hull,
  * relays and alarms. All of it is made here; no recordings. Space outside is silent, and so is the outside camera, bar a trace.
- * The one exception is a raider blowing up, which is heard from everywhere because it is more fun.
+ * The exceptions are the guns and a raider blowing up, which are heard from everywhere because it is more fun.
  */
 export class Cabin {
   private readonly out: GainNode;
   private readonly dry: GainNode;
-  /** For blasts: not hushed in the outside views. */
+  /** For guns and blasts: not hushed in the outside views. */
   private readonly loud: GainNode;
   private readonly level: Record<'air' | 'hum' | 'engine' | 'rattle' | 'jets' | 'cruise', GainNode>;
   private readonly cruiseTone: OscillatorNode[];
   private readonly white: AudioBuffer;
+  private readonly shots: AudioBuffer[];
+  private readonly blasts: AudioBuffer[];
+  private last = new Map<AudioBuffer[], number>();
   private jetsOn = false;
   private engineOn = false;
   private beep = 0;
@@ -41,6 +48,8 @@ export class Cabin {
     for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (rnd() * 2 - 1) * Math.exp(-i / c.sampleRate / 0.045) * 0.3; }
     room.buffer = ir; const send = gain(0.35, room); room.connect(this.out); this.dry.connect(send);
     const pink = noise(c, 5.3, 'pink', 1), brown = noise(c, 6.7, 'brown', 2); this.white = noise(c, 1, 'white', 5);
+    const keep = (ears: Float32Array[]) => { const b = c.createBuffer(ears.length, ears[0].length, WAVE_RATE); ears.forEach((d, i) => b.getChannelData(i).set(d)); return b; };
+    this.shots = [11, 12, 13, 14, 15, 16].map((k) => keep(shotWave(WAVE_RATE, k))); this.blasts = [21, 22, 23].map((k) => keep(blastWave(WAVE_RATE, k)));
     const loop = (b: AudioBuffer, filters: [BiquadFilterType, number, number, number?][], to: AudioNode, rate = 1) => {
       const s = c.createBufferSource(); s.buffer = b; s.loop = true; s.playbackRate.value = rate; let n: AudioNode = s;
       for (const [type, f, q, db] of filters) { const k = c.createBiquadFilter(); k.type = type; k.frequency.value = f; k.Q.value = q; if (db !== undefined) k.gain.value = db; n.connect(k); n = k; }
@@ -71,22 +80,15 @@ export class Cabin {
   relay(t = this.ctx.currentTime, v = 0.5): void { this.hit(t, 2100, 3, v, 0.014); this.hit(t + 0.004, 430, 4, v * 0.9, 0.03); this.hit(t + 0.011, 1700, 4, v * 0.4, 0.01); }
   /** A valve slams, or the ship touches something: heard as a knock in the hull. */
   thud(v: number): void { const t = this.ctx.currentTime; this.hit(t, 70, 1.4, 2.4 * v, 0.22); this.hit(t, 190, 2.5, 1.1 * v, 0.12); this.hit(t, 1200, 2, 0.12 * v, 0.03); }
-  /** The guns, felt through the frame they are bolted to. */
-  gun(): void { const t = this.ctx.currentTime; this.hit(t, 115, 1.6, 0.55, 0.07); this.hit(t, 1500, 2.5, 0.05, 0.018); }
-  /** A raider blowing up: a crack, a deep boom that falls in pitch, a long roar that dulls as it dies, and bits of wreck going off after. */
-  explosion(): void {
-    const c = this.ctx, t = c.currentTime;
-    const roar = (at: number, from: number, to: number, v: number, fall: number, type: BiquadFilterType = 'lowpass') => {
-      const s = c.createBufferSource(), k = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.white; s.loop = true; s.playbackRate.value = 0.8; k.type = type; k.Q.value = 0.6;
-      k.frequency.setValueAtTime(from, at); k.frequency.exponentialRampToValueAtTime(to, at + fall);
-      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(v, at + 0.006); g.gain.exponentialRampToValueAtTime(1e-4, at + fall);
-      s.connect(k).connect(g).connect(this.loud); s.start(at, (at * 7.3) % 0.7); s.stop(at + fall + 0.02);
-    };
-    const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.7);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.9, t + 0.008); g.gain.exponentialRampToValueAtTime(1e-4, t + 1.3); o.connect(g).connect(this.loud); o.start(t); o.stop(t + 1.35);
-    roar(t, 5000, 1500, 0.5, 0.09, 'highpass'); roar(t, 3200, 90, 1.5, 2.1); roar(t + 0.03, 500, 60, 1.6, 1.5);
-    for (const [d, v] of [[0.22, 0.5], [0.4, 0.36], [0.62, 0.26]]) roar(t + d, 1500, 120, v, 0.4);
+  /** Plays one of several takes, never the same twice running, at a slightly different pitch and strength each time. */
+  private take(all: AudioBuffer[], v: number, spread: number): void {
+    const c = this.ctx, s = c.createBufferSource(), g = c.createGain(), was = this.last.get(all) ?? 0, now = (was + 1 + Math.floor(Math.random() * (all.length - 1))) % all.length;
+    this.last.set(all, now); s.buffer = all[now]; s.playbackRate.value = 1 + (Math.random() * 2 - 1) * spread; g.gain.value = v * (0.88 + Math.random() * 0.24); s.connect(g).connect(this.loud); s.start();
   }
+  /** One round from the guns. */
+  gun(): void { this.take(this.shots, 0.42, 0.05); }
+  /** A raider blowing up. */
+  explosion(): void { this.take(this.blasts, 1.5, 0.08); }
   /** Two calls of the alarm. */
   warn(): void { this.alarm(); this.beep = this.ctx.currentTime + 1.1; }
   private alarm(): void {
