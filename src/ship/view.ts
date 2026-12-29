@@ -63,7 +63,7 @@ export class ShipView {
   constructor(private readonly ship: Ship) {
     this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
     this.cockpit.touch = (at) => this.crew.press(at); this.flood.position.set(0, 0.27, -0.56);
-    this.scene.add(this.sun, this.sun.target, this.fill, this.fill.target, this.bounce, ...this.glow, this.flood, this.cockpit.group, this.exterior.group);
+    this.scene.add(this.sun, this.sun.target, this.fill, this.fill.target, this.bounce, this.spark, ...this.glow, this.flood, this.cockpit.group, this.exterior.group);
     this.glass.add(...this.cockpit.panes);
     this.setView('cockpit');
   }
@@ -74,21 +74,25 @@ export class ShipView {
 
   /** Least light in the cabin, so that it can always be made out. */
   lift = 0;
-  private worn = 'scout';
-  /** Changes the ship seen from outside. False if its file is missing or broken; the ship then stays as it was. */
-  async wear(id: string): Promise<boolean> {
-    const c = craft(id); this.worn = c.id;
-    const m = c.file ? await loadModel(c).catch((e: unknown) => { console.warn(`No model for ${c.name}`, e); return null; }) : null;
-    if (this.worn !== c.id) { if (m) drop(m); return true; } // another was chosen meanwhile
-    if (c.file && !m) return false;
-    this.exterior.wear(m); this.shadowsStale = true; return true;
+  /** 0 to 1: how far the chase camera has tipped to show the ground of a landing. */ private tip = 0;
+  private worn: string | null = null;
+  /** Changes the ship seen from outside. False if its file is missing or broken; the ship then stays as it was. Null is the plain hull built in code, the only one with a window to see the pilot through. */
+  async wear(id: string | null): Promise<boolean> {
+    const c = id === null ? null : craft(id), now = c?.id ?? null; this.worn = now;
+    const m = c ? await loadModel(c).catch((e: unknown) => { console.warn(`No model for ${c.name}`, e); return null; }) : null;
+    if (this.worn !== now) { if (m) drop(m); return true; } // another was chosen meanwhile
+    if (c && !m) return false;
+    this.exterior.wear(m); this.arm(); this.shadowsStale = true; return true;
   }
   /** Shows what the ship meets on its way. */
-  meet(raid: Raid): void { this.raid = raid; }
+  meet(raid: Raid): void { this.raid = raid; this.arm(); }
+  /** Shots leave from the guns of the ship that is shown. */
+  private arm(): void { if (this.raid && this.worn) this.raid.gun = craft(this.worn).gun; }
+  /** Light of the guns, on the hull and in the cabin. */ private readonly spark = new PointLight(0xffa050, 0, 9, 1.6);
   /** A blow to the hull. */
   jolt(v: number): void { this.shake = Math.max(this.shake, v); }
 
-  /** Looks in at the pilot through the Scout's window, while the outside camera is on. */
+  /** Looks in at the pilot through the window of the plain hull, while the outside camera is on. */
   portrait = false;
 
   setView(mode: View): void {
@@ -114,8 +118,9 @@ export class ShipView {
     if (this.mode === 'nose') {
       this.look.setFromAxisAngle(new Vector3(0, 1, 0), h.yaw).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), h.pitch)); cam.position.set(0, 0, 0);
     } else if (this.mode === 'chase') {
+      this.tip += ((s.settling !== null || s.landed ? 1 : 0) - this.tip) * (1 - Math.exp(-dt * 0.8)); // from above, the ground can be seen coming up
       this.trail.slerp(s.attitude, 1 - Math.exp(-dt * 2.2));
-      this.look.copy(s.attitude).invert().multiply(this.trail).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), h.yaw)).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), h.pitch - 0.08));
+      this.look.copy(s.attitude).invert().multiply(this.trail).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), h.yaw)).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), h.pitch - 0.08 - this.tip * 0.42));
       cam.position.set(0, 1.9, this.orbit.distance).applyQuaternion(this.look).add(PIVOT); // the ship sits a little below the middle, clear of what lies ahead
     } else if (this.mode === 'target') {
       const to = new Vector3(...unit(r.world.to(r.target, s.position))).normalize().applyQuaternion(s.attitude.clone().invert()), up = Math.abs(to.y) > 0.95 ? new Vector3(0, 0, 1) : new Vector3(0, 1, 0);
@@ -146,7 +151,11 @@ export class ShipView {
     // The ship leans into a slide. From the seat it is the world that tips.
     const g = this.raid, lean = g ? -g.vx * 0.0085 : 0, nod = g ? g.vy * 0.004 : 0, turned = this.mode === 'cockpit' || this.mode === 'nose', ship = this.exterior.group;
     this.bank.setFromAxisAngle(new Vector3(0, 0, 1), lean).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), nod));
-    if (g) { ship.quaternion.copy(this.bank); ship.position.set(g.vx * 0.05, g.vy * 0.05, 0); this.near.update(g, cam, turned ? this.bank : null, this.sunAxis, this.clock); if (!turned && g.power > 0 && (g.vx || g.vy)) this.shadowsStale = true; }
+    if (g) { ship.quaternion.copy(this.bank); 
+      const { age, side, count } = g.shot, blast = age < 0.2 ? Math.exp(-age * 38) : 0, mouth = new Vector3(side * g.gun[0], g.gun[1], g.gun[2] - 0.06);
+      this.exterior.shoot(age, mouth, count); this.spark.intensity = blast * (this.inside ? 0.5 : 7); if (this.inside) this.spark.position.set(side * 1.1, -0.1, -1.7); else this.spark.position.copy(mouth).add(new Vector3(0, 0.25, -0.35)).applyQuaternion(this.bank);
+      ship.position.set(g.vx * 0.05, g.vy * 0.05, age < 0.2 ? 0.035 * Math.exp(-age * 22) : 0); // each round pushes the ship back a little
+      this.near.update(g, cam, turned ? this.bank : null, this.sunAxis, this.clock); if (!turned && g.power > 0 && (g.vx || g.vy)) this.shadowsStale = true; }
     return turned ? s.attitude.clone().multiply(this.bank).multiply(this.look) : s.attitude.clone().multiply(this.look);
   }
 

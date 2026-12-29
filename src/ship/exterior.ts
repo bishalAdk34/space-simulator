@@ -1,5 +1,5 @@
 import { DISPLAY } from '../render/post';
-import { BackSide, BufferAttribute, BufferGeometry, CircleGeometry, CustomBlending, OneFactor, ZeroFactor, ConeGeometry, LatheGeometry, type Material, MeshDepthMaterial, MeshStandardMaterial, RGBADepthPacking, SphereGeometry, Vector2, Vector3, Vector4, Group, Mesh, ShaderMaterial, Matrix4 } from 'three';
+import { BackSide, BufferAttribute, BufferGeometry, CircleGeometry, CustomBlending, OneFactor, ZeroFactor, ConeGeometry, LatheGeometry, type Material, MeshDepthMaterial, MeshStandardMaterial, RGBADepthPacking, SphereGeometry, Vector2, Vector3, Vector4, Group, Mesh, ShaderMaterial, Matrix4, PlaneGeometry } from 'three';
 import { Parts, place, row, type Finish, type P3 } from './build';
 import { paint, shown } from './material';
 import { drop, type Model } from './model';
@@ -50,6 +50,7 @@ export class Exterior {
 
   constructor() {
     const p = new Parts(), shell = new Parts(), windows: [P3, P3, P3, P3][] = [], aft = (z: number) => place(0, 0, z, Math.PI / 2), polar = (r: number, a: number, z: number): P3 => [Math.cos(a) * r, Math.sin(a) * r, z];
+    this.flash.visible = this.gas.visible = false; this.group.add(this.flash, this.gas); // cones have their point at the gun
     // Crew cabin, service module, engine.
     shell.turned([[0, -1.75], [0.36, -1.75], [0.4, -1.7], [0.4, -1.5], [0.62, -1.42], [1.05, -0.75], [1.22, 0.1], [1.22, 1.25], [1.16, 1.3], [1.16, 1.42]], aft(0), WHITE, 32);
     p.turned([[1.3, 1.42], [1.34, 1.46], [1.34, 3.9], [1.3, 3.94], [0.9, 4.02], [0, 4.02]], aft(0), GREY, 32); p.turned([[0, 1.42], [1.3, 1.42]], aft(0), GREY, 32);
@@ -135,6 +136,26 @@ export class Exterior {
       fragmentShader: DISPLAY + 'uniform float uPower, uK; uniform vec3 uColour; varying vec2 vUv; varying vec3 vN, vV; void main() { float f = abs(dot(normalize(vN), normalize(vV))), t = vUv.y; gl_FragColor = vec4(display(uColour * uPower * uK * pow(f, 2.0) * pow(t, 3.5) * 0.5), 0.0); }',
       side: 2, transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
     });
+  }
+
+  /** Fire at the mouth of a gun: a ragged star of burning gas, and a cone of it thrown ahead that thins out at once, as there is no air to hold it. */
+  private readonly flash = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({
+    uniforms: { uAge: { value: 9 }, uSeed: { value: 0 } }, side: 2, transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+    vertexShader: 'uniform float uAge; varying vec2 vP; void main() { vP = position.xy; vec4 c = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0); c.xy += position.xy * (0.85 + 11.0 * min(uAge, 0.05)); c.z += 0.12; gl_Position = projectionMatrix * c; }',
+    fragmentShader: DISPLAY + `uniform float uAge, uSeed; varying vec2 vP; void main() {
+      float d = length(vP), a = atan(vP.y, vP.x) + uSeed * 2.4, arms = 0.5 + 0.5 * sin(a * 5.0 + sin(a * 2.0 + uSeed) * 1.4), reach = 0.30 + 0.62 * pow(arms, 3.0) * (0.55 + 0.45 * sin(a * 3.0 + uSeed * 5.0)), body = 1.0 - smoothstep(reach * 0.25, reach, d);
+      vec3 c = vec3(1.0, 0.42, 0.10) * body * body * 1.3 + vec3(1.0, 0.86, 0.62) * 3.0 * exp(-d * d * 40.0) + vec3(1.0, 0.36, 0.08) * 0.35 * pow(max(0.0, 1.0 - d), 2.0);
+      gl_FragColor = vec4(display(c * exp(-uAge * 38.0)), 0.0); }`,
+  }));
+  private readonly gas = new Mesh(new ConeGeometry(0.42, 2.4, 20, 1, true).rotateX(Math.PI / 2).translate(0, 0, -1.2), new ShaderMaterial({
+    uniforms: { uAge: { value: 9 } }, side: 2, transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+    vertexShader: 'uniform float uAge; varying float vT; varying vec3 vN, vV; void main() { vT = -position.z / 2.4; float k = 0.35 + 18.0 * min(uAge, 0.05); vec4 p = modelViewMatrix * vec4(position * vec3(k, k, k), 1.0); vN = normalMatrix * normal; vV = -p.xyz; gl_Position = projectionMatrix * p; }',
+    fragmentShader: DISPLAY + 'uniform float uAge; varying float vT; varying vec3 vN, vV; void main() { float f = abs(dot(normalize(vN), normalize(vV))); gl_FragColor = vec4(display(mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.28, 0.06), vT) * f * f * pow(max(0.0, 1.0 - vT), 1.6) * 1.5 * exp(-uAge * 30.0)), 0.0); }',
+  }));
+  /** Shows a shot `age` seconds old leaving the gun with its mouth at `at`. */
+  shoot(age: number, at: Vector3, seed: number): void {
+    const on = age < 0.12; this.flash.visible = this.gas.visible = on; if (!on) return;
+    this.flash.position.copy(at); this.gas.position.copy(at); this.flash.material.uniforms.uAge.value = this.gas.material.uniforms.uAge.value = age; this.flash.material.uniforms.uSeed.value = seed % 97;
   }
 
   /** `power` turns light into screen brightness; thrust parts are in ship axes: right, up, forward. */

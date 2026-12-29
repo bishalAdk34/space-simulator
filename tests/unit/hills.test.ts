@@ -30,7 +30,7 @@ describe('hills that load late', () => {
   it('lift a ship that already stands there, and one that flies low', () => {
     for (const landed of [true, false]) {
       let hill = 0; const id = landed ? 'mars' : 'moon', { s, w, run } = setup(id, [1, 0, 0], landed ? arrivalHeight(body('mars')) : 5, () => hill); // over the Moon there is no air to burn in
-      if (landed) { s.land(); run(900, HANDS_OFF, 1 / 20, () => !!s.landed); expect(s.landed).toBe('mars'); } else run(0.1);
+      if (landed) { s.land(w); run(900, HANDS_OFF, 1 / 20, () => !!s.landed); expect(s.landed).toBe('mars'); } else run(0.1);
       const before = s.nearest.height, r = len(s.fromHome(w)); hill = 8; s.shift(id, 8, w); expect(len(s.fromHome(w)) - r).toBeCloseTo(8, 6);
       run(0.1); expect(s.nearest.height).toBeCloseTo(before, 2); expect(s.hull.sound).toBe(1); expect(s.landed).toBe(landed ? 'mars' : null);
     }
@@ -53,7 +53,7 @@ for (const [id, w, h, places] of files) {
       const g = surface(id, map), R = body(id).equatorialRadius, height = (d: V3) => g.heightAt(d), { s, w: world, run, tilt, slip } = setup(id, [1, 0, 0], arrivalHeight(body(id)), height, at(lat, lon)), local = () => { const { x, y, z } = world.states.get(id)!.axes, r = unit(s.fromHome(world)); return [dot(r, x), dot(r, y), dot(r, z)] as V3; };
       world.flat = () => flatNear(local(), R, height); world.airFrom = () => { g.foot = local(); return g.level; };
       world.slope = () => { g.foot = local(); const { x, y, z } = world.states.get(id)!.axes, [a, b, c] = g.faces; return [0, 1, 2].map((k) => x[k] * a + y[k] * b + z[k] * c) as unknown as V3; };
-      expect(s.land()).toBe(true); let least = Infinity;
+      expect(s.land(world)).toBe(true); let least = Infinity;
       run(900, HANDS_OFF, 1 / 20, () => { if (!s.landed && !s.pilot?.level && s.nearest.height < 60) least = Math.min(least, s.nearest.height); return !!s.landed || !!s.hull.lost; }); const e = s.events.find((k) => k.kind === 'landed');
       expect(s.landed).toBe(id); expect(e!.value).toBeLessThan(0.005); expect(s.hull.sound).toBe(1); expect(s.events.some((k) => k.kind === 'contact')).toBe(false); expect(least).toBeGreaterThan(0.8);
       run(1, HANDS_OFF, 1 / 20); expect(slip()).toBeLessThan(1e-6); const slope = steepness(local(), R, height); expect(tilt()).toBeGreaterThan(Math.cos(slope + 0.02)); expect(slope).toBeLessThan(name === 'Everest' ? 0.4 : FLAT + 0.02);

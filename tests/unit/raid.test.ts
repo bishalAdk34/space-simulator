@@ -74,7 +74,22 @@ describe('raid', () => {
     for (let i = 0; i < 60; i++) { r.update(1 / 60, STILL, GO, true, true); downs += r.events.splice(0).filter((e) => e === 'raider down').length; most = Math.max(most, r.bursts.filter((b) => b.blast).length); }
     expect(downs).toBe(1); expect(most).toBe(1); for (let i = 0; i < 180; i++) r.update(1 / 60, STILL, { travelling: false, open: false }); expect(r.bursts).toHaveLength(0);
   });
+  it('a rock still on its way when the drive stops strikes with a knock, not in silence, and does no harm', () => {
+    const rock = { x: 0, y: 0, z: -100, vx: 0, vy: 0, vz: 150, size: 4, shape: 0, turn: 0, rate: 0, ax: 0, ay: 0, threat: false, life: 9 }, r = new Raid(random(1)), seen: string[] = [];
+    r.update(1 / 60, STILL, GO); r.rocks = [{ ...rock }]; for (let i = 0; i < 90; i++) { r.update(1 / 60, STILL, { travelling: false, open: false }); seen.push(...r.events.splice(0)); }
+    expect(seen.filter((e) => e === 'knock')).toHaveLength(1); expect(seen).not.toContain('rock'); expect(r.rocks).toHaveLength(0);
+  });
+  it('two rocks close together are both felt, but only the first does harm', () => {
+    const rock = (z: number) => ({ x: 0, y: 0, z, vx: 0, vy: 0, vz: 150, size: 4, shape: 0, turn: 0, rate: 0, ax: 0, ay: 0, threat: false, life: 9 }), r = new Raid(random(1)), seen: string[] = [];
+    r.rocks = [rock(-60), rock(-90)]; for (let i = 0; i < 60; i++) { r.update(1 / 60, STILL, GO); seen.push(...r.events.splice(0)); }
+    expect(seen.filter((e) => e === 'rock' || e === 'knock')).toEqual(['rock', 'knock']);
+  });
   it('counts points', () => { const { r } = trip(4, 60, careful, 1 / 60, true), t = r.tally; expect(t.rocks).toBeGreaterThan(0); expect(t.score).toBe(t.raiders * 100 + t.rocks * 20 + t.dodged * 5); });
+  it('shots leave from the guns of the ship, left and right in turn', () => {
+    const r = new Raid(); r.gun = [2, -0.3, 1]; const seen: number[] = [];
+    for (let i = 0; i < 60; i++) { const n = r.shot.count; r.update(1 / 60, { x: 0, y: 0 }, { travelling: true, open: false }, true, true); if (r.shot.count === n) continue; const o = r.shots.at(-1)!, t = o.age; seen.push(r.shot.side); expect(r.shot.age).toBe(0); expect(o.x - o.vx * t).toBeCloseTo(r.shot.side * 2, 6); expect(o.y - o.vy * t).toBeCloseTo(-0.3, 6); expect(o.z - o.vz * t).toBeCloseTo(1, 6); }
+    expect(seen.length).toBeGreaterThan(5); seen.slice(1).forEach((v, i) => expect(v).toBe(-seen[i]));
+  });
   it('shots do not slip through at a low frame rate', () => { const a = trip(4, 60, careful, 1 / 60, true).r.tally.rocks, b = trip(4, 60, careful, 1 / 12, true).r.tally.rocks; expect(b).toBeGreaterThan(a * 0.4); });
   it('guns overheat when held and cool again', () => { const { r } = trip(1, 3.5, () => STILL, 1 / 60, true); let hot = r.hot; for (let i = 0; i < 300 && !hot; i++) { r.update(1 / 60, STILL, GO, true, true); hot = r.hot; } expect(hot).toBe(true); for (let i = 0; i < 180; i++) r.update(1 / 60, STILL, GO); expect(r.hot).toBe(false); expect(r.heat).toBeLessThan(0.1); });
   it('switched off there is nothing to dodge', () => { const r = new Raid(random(1)); for (let i = 0; i < 3000; i++) r.update(1 / 60, STILL, GO, false); expect(r.rocks.length + r.aliens.length + r.bolts.length).toBe(0); expect(r.power).toBeGreaterThan(0.99); });

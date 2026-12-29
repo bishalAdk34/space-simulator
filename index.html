@@ -50,6 +50,7 @@
   #log nav button:hover, #log nav [aria-current] { background: #2b2112; color: var(--amber); } #log nav .blank { color: #756d5a; background: none; cursor: default; }
   #log article { overflow: auto; padding: 16px 28px; } #log dl { display: grid; grid-template-columns: 120px 1fr; gap: 6px 16px; margin: 14px 0 18px; } #log dt { color: #a39a83; } #log dd { margin: 0; font-variant-numeric: tabular-nums; } #log .from { margin-top: 18px; font-size: 13px; }
   #log table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; } #log th { text-align: left; font-weight: 400; color: #a39a83; } #log th, #log td { padding: 4px 12px 4px 0; } #log .best { color: var(--amber); }
+  #photos { left: auto; top: auto; right: 14px; bottom: 8px; font-size: 11px; }
   #guide { left: 0; right: 0; top: 48px; text-align: center; font-size: 16px; }
   #choices { position: fixed; left: 50%; top: 80px; transform: translateX(-50%); display: flex; gap: 8px; opacity: 0; visibility: hidden; transition: opacity 0.4s, visibility 0.4s; } #choices.on { opacity: 1; visibility: visible; }
   #choices button { background: #0d0c0ad9; border: 1px solid #6b6048; color: var(--ink); font: inherit; font-size: 15px; padding: 7px 15px; cursor: pointer; white-space: nowrap; } #choices button:hover { border-color: var(--amber); color: var(--amber); } #choices b { color: var(--amber); font-weight: 600; margin-right: 9px; }
@@ -111,6 +112,7 @@
 <div id="line" class="hud"></div>
 <div id="raid" class="hud"></div>
 <div id="guide" class="hud"></div>
+<div id="photos" class="hud"></div>
 <div id="choices"></div>
 <div id="aim" class="hud"><svg width="56" height="56" viewBox="-28 -28 56 56" fill="none" stroke="currentColor" stroke-width="2"><circle r="22"/><path d="M-9 -15 L17 0 L-9 15 L-3 0 Z" fill="currentColor" stroke="none"/></svg></div>
 <div id="nose" class="hud"></div>

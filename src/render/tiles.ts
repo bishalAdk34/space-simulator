@@ -17,6 +17,8 @@ export class TileWindow {
   private readonly texture: DataTexture;
   private readonly ready = new Uint8Array(N * N);
   private readonly readyTexture = new DataTexture(this.ready, N, N, RedFormat);
+  /** The same as `ready`, for shaders that have no texture to spare. */
+  private readonly packed = Array.from({ length: (N * N) / 4 }, () => new Vector4());
   private readonly slots = new Array<string>(N * N).fill('');
   private readonly uploads: { slot: number; key: string; image: ImageBitmap }[] = [];
   private index: DataView | null = null;
@@ -37,7 +39,7 @@ export class TileWindow {
     this.texture.needsUpdate = true;
     this.readyTexture.minFilter = this.readyTexture.magFilter = NearestFilter;
     this.readyTexture.needsUpdate = true;
-    this.uniforms = { map: { value: this.texture }, ready: { value: this.readyTexture }, frame: { value: new Vector4(0, 0, 1, 1) } };
+    this.uniforms = { map: { value: this.texture }, ready: { value: this.readyTexture }, packed: { value: this.packed }, frame: { value: new Vector4(0, 0, 1, 1) } };
     void this.open();
   }
 
@@ -88,7 +90,7 @@ export class TileWindow {
     }
     let k = 0;
     for (let i = 0; i < this.ready.length; i++) if (this.ready[i] > 0 && this.ready[i] < 255) { this.ready[i] = Math.min(255, this.ready[i] + 20); k++; } // fade in over a few frames
-    if (changed || k) this.readyTexture.needsUpdate = true;
+    if (changed || k) { this.readyTexture.needsUpdate = true; this.ready.forEach((r, i) => this.packed[i >> 2].setComponent(i & 3, r / 255)); }
   }
 
   get idle(): boolean { return !!this.index && !this.busy && !this.uploads.length && this.ready.every((r) => r === 255); }
@@ -109,8 +111,8 @@ export class TileWindow {
 }
 
 /** GLSL: blends tiles over the global map. `w` says how much of the result came from tiles. */
-export const TILES_GLSL = /* glsl */ `
-  vec4 tile(sampler2D map, sampler2D ready, vec4 frame, vec2 uv, vec2 dx, vec2 dy, out float w) {
+const TILE = (ready: string, lookup: string): string => /* glsl */ `
+  vec4 tile(sampler2D map, ${ready}, vec4 frame, vec2 uv, vec2 dx, vec2 dy, out float w) {
     vec2 t = vec2(uv.x * frame.z, (1.0 - uv.y) * frame.w);
     t.x -= frame.z * floor((t.x - frame.x) / frame.z);
     vec2 rel = t - frame.xy, edge = min(rel, 8.0 - rel);
@@ -118,6 +120,9 @@ export const TILES_GLSL = /* glsl */ `
     float size = 512.0 * sqrt(min(dot(gx, gx), dot(gy, gy)));
     w = clamp(2.0 * min(edge.x, edge.y), 0.0, 1.0) * (1.0 - smoothstep(4.0, 9.0, size));
     if (w <= 0.0) return vec4(0.0);
-    w *= texelFetch(ready, ivec2(mod(floor(t), 8.0)), 0).r;
+    ivec2 c = ivec2(mod(floor(t), 8.0)); w *= ${lookup};
     return textureGrad(map, t / 8.0, gx / 8.0, gy / 8.0);
   }`;
+export const TILES_GLSL = TILE('sampler2D ready', 'texelFetch(ready, c, 0).r');
+/** The same, told by numbers instead of a texture which tiles are there. */
+export const PACKED_TILES_GLSL = TILE(`vec4 ready[${(N * N) / 4}]`, 'ready[(c.y * 8 + c.x) >> 2][c.x & 3]');

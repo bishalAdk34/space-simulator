@@ -261,6 +261,9 @@ export class Universe {
     this.scene.add(...g.meshes);
   }
 
+  /** True while satellite photos of the Earth are in view. */
+  get photographed(): boolean { return this.seen.some((s) => s.body.id === 'earth' && s.altitude < 150) && !!(this.globes.get('earth') as EarthSurface | undefined)?.photos.shown; }
+
   /** True once every map and tile for this view has arrived. */
   get settled(): boolean {
     const near = (id: string, km: number) => (this.seen.find((s) => s.body.id === id)?.altitude ?? Infinity) < km;

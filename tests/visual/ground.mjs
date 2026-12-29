@@ -2,12 +2,12 @@
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 
-const [out = 'shots', angle = '1.1', craft = 'scout', id = 'moon'] = process.argv.slice(2);
+const [out = 'shots', angle = '1.1', craft = 'cl505', id = 'moon'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--use-angle=d3d11'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } }), errors = [];
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errors.push(m.text().slice(0, 900)); }); page.on('pageerror', (e) => errors.push(String(e.stack)));
-if (craft !== 'scout') await page.addInitScript((c) => localStorage.setItem('solar-flight', JSON.stringify({ version: 1, craft: c })), craft);
+if (craft !== 'cl505') await page.addInitScript((c) => localStorage.setItem('solar-flight', JSON.stringify({ version: 1, craft: c })), craft);
 await page.goto('http://localhost:5178/?play&quality=medium');
 await page.waitForFunction(() => window.sim?.u.seen?.length, null, { timeout: 45000 });
 const state = await page.evaluate(async ([a, id]) => {

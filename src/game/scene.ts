@@ -118,10 +118,10 @@ export class RaidView {
         }` }), 100);
 
     // Bits of dust, drawn out by speed, and the raiders' shots: long soft lines that always show their broad side.
-    const line = (n: number, data: Float32Array, body: string, frag: string) => {
+    const line = (n: number, data: Float32Array, body: string, frag: string, more = '') => {
       const g = new InstancedBufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 2, 1, 3]);
       g.setAttribute('aAt', new InstancedBufferAttribute(data, 4).setUsage(DynamicDrawUsage)); g.instanceCount = n;
-      const m = new Mesh(g, new ShaderMaterial({ uniforms: u, side: 2, transparent: true, depthWrite: false, blending: AdditiveBlending, vertexShader: `attribute vec4 aAt; uniform float uFlow, uPower; uniform vec3 uShift; varying vec2 vUv; varying float vLight; void main() { vUv = vec2(position.x, position.y); vec3 head, tail; float width; ${body}
+      const m = new Mesh(g, new ShaderMaterial({ uniforms: u, side: 2, transparent: true, depthWrite: false, blending: AdditiveBlending, vertexShader: `${more} attribute vec4 aAt; uniform float uFlow, uPower; uniform vec3 uShift; varying vec2 vUv; varying float vLight; void main() { vUv = vec2(position.x, position.y); vec3 head, tail; float width; ${body}
         vec4 a = modelViewMatrix * vec4(head, 1.0), b = modelViewMatrix * vec4(tail, 1.0); vec3 along = normalize(b.xyz - a.xyz), p = mix(a.xyz, b.xyz, position.y); vec3 side = normalize(cross(along, normalize(p) + 1e-5)); width = max(width, -p.z * 0.0011); gl_Position = projectionMatrix * vec4(p + side * width * position.x, 1.0); }`, fragmentShader: frag }));
       m.frustumCulled = false; return m;
     };
@@ -147,8 +147,15 @@ export class RaidView {
           gl_FragColor = vec4(c * uPower + vec3(1.0, 0.34, 0.08) * uFlash * uFlash * 0.3, 1.0);
         }` }));
     glow.renderOrder = -10;
-    this.shots = line(0, new Float32Array(48 * 4), 'head = aAt.xyz; tail = aAt.xyz + vec3(0.0, 0.0, min(40.0, -aAt.z * 0.4)); width = 0.02 + 0.0045 * -aAt.z; /* far shots stay wide enough to follow */ vLight = 1.0;',
-      'varying vec2 vUv; void main() { float r = abs(vUv.x); gl_FragColor = vec4((vec3(1.0, 0.62, 0.20) * pow(1.0 - r, 1.5) + vec3(1.0, 0.95, 0.8) * 1.5 * (1.0 - smoothstep(0.1, 0.45, r))) * (1.0 - vUv.y * 0.8) * 3.0, 1.0); }');
+    // Glowing rounds: a white-hot point with a thin wake along its true path, never reaching back past the gun, that cools from yellow to red. No two are quite alike.
+    this.shots = line(0, new Float32Array(48 * 4), `float own = fract(aGo.x * 7.13 + aGo.y * 3.71), far = max(0.0, -aAt.z), l = min(length(aGo) * min(aAt.w, 0.045 + 0.02 * own), 5.0 + far * 0.3);
+        head = aAt.xyz; tail = aAt.xyz - normalize(aGo) * (l + 0.05); width = 0.13 + 0.0034 * far; /* far shots stay wide enough to follow */ vLight = (0.75 + 0.5 * own) * (1.0 - smoothstep(0.7, 1.9, aAt.w)); vAge = aAt.w;`,
+      `varying vec2 vUv; varying float vLight, vAge; void main() {
+        float t = vUv.y, slim = mix(1.0, 0.25, t), r = abs(vUv.x) / slim, nose = smoothstep(0.0, 0.05, t), fade = pow(1.0 - t, 1.8);
+        float core = exp(-r * r * 26.0), halo = exp(-r * r * 4.5) * (1.0 - smoothstep(0.75, 1.0, abs(vUv.x))), hot = 1.0 - smoothstep(0.0, 0.9, vAge + t * 0.5);
+        vec3 glow = mix(vec3(1.0, 0.20, 0.03), vec3(1.0, 0.55, 0.16), hot), heart = mix(vec3(1.0, 0.62, 0.25), vec3(1.0, 0.96, 0.86), hot);
+        gl_FragColor = vec4((glow * halo * 1.1 + heart * core * 5.0) * nose * fade * vLight, 1.0); }`, 'attribute vec3 aGo; varying float vAge;');
+    this.shots.geometry.setAttribute('aGo', new InstancedBufferAttribute(new Float32Array(48 * 3), 3).setUsage(DynamicDrawUsage));
     this.world.add(this.shots, ...this.rocks, this.aliens, this.rings, this.orbs, streaks, this.bolts); this.scene.add(glow, this.world);
     for (const m of [...this.rocks, this.aliens, this.rings, this.orbs]) { m.frustumCulled = false; m.instanceMatrix.setUsage(DynamicDrawUsage); m.count = 0; }
   }
@@ -176,8 +183,8 @@ export class RaidView {
     const b = this.bolts.geometry, at = b.attributes.aAt as InstancedBufferAttribute, c = Math.min(48, r.bolts.length); for (let i = 0; i < c; i++) at.setXYZW(i, r.bolts[i].x - r.x, r.bolts[i].y - r.y, r.bolts[i].z, 0);
     for (let i = 0; i < c; i++) this.orbs.setMatrixAt(i, m.compose(p.set(r.bolts[i].x - r.x, r.bolts[i].y - r.y, r.bolts[i].z), q.identity(), s.setScalar(1.9)));
     let e = c; for (const o of r.bursts) { if (e >= 100) break; if (o.age < 0) continue; if (o.blast) { m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q.identity(), s.setScalar(o.size)); m.elements[3] = 2 + o.age; m.elements[7] = (Math.abs(o.x * 7.3 + o.y * 3.1) % 6) + 0.1; this.orbs.setMatrixAt(e++, m); continue; } m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q.identity(), s.setScalar(o.size * (0.55 + 0.6 * Math.sqrt(o.age)))); m.elements[3] = Math.max(0.001, o.age); this.orbs.setMatrixAt(e++, m); }
-    const h = this.shots.geometry, sh = h.attributes.aAt as InstancedBufferAttribute, w = Math.min(48, r.shots.length); for (let i = 0; i < w; i++) sh.setXYZW(i, r.shots[i].x - r.x, r.shots[i].y - r.y, r.shots[i].z, 0);
-    h.instanceCount = w; sh.needsUpdate = true;
+    const h = this.shots.geometry, sh = h.attributes.aAt as InstancedBufferAttribute, w = Math.min(48, r.shots.length); for (let i = 0; i < w; i++) { const o = r.shots[i]; sh.setXYZW(i, o.x - r.x, o.y - r.y, o.z, o.age); (h.attributes.aGo as InstancedBufferAttribute).setXYZ(i, o.vx, o.vy, o.vz); }
+    h.instanceCount = w; sh.needsUpdate = h.attributes.aGo.needsUpdate = true;
     this.orbs.count = e; this.orbs.instanceMatrix.needsUpdate = true;
     b.instanceCount = c; at.needsUpdate = true;
   }

@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Craft } from '../data/ships';
 import { shown } from './material';
 
-/** Longest side of any ship, metres, and the point its middle sits on: the same as the first ship, so every camera fits. */
+/** Longest side of any ship, metres, and the point its middle sits on: the same as the hull built in code, so every camera fits. */
 const SIZE = 7.4, MIDDLE = new Vector3(0, 0, 1.6);
 
 /** One ordinary material that writes finished screen colours. There is no mirror image to reflect, so bare metal is held back. */
@@ -38,12 +38,11 @@ export interface Model { group: Group; /** Mouth and radius of each nozzle, ship
 
 /** True if the file is there. Some ships cannot be handed out with the code. */
 export async function present(c: Craft): Promise<boolean> {
-  if (!c.file) return true;
   const r = await fetch(c.file, { method: 'HEAD' }).catch(() => null); return !!r?.ok && !(r.headers.get('content-type') ?? '').includes('html');
 }
 
 export async function loadModel(c: Craft): Promise<Model> {
-  const file = await new GLTFLoader().loadAsync(c.file!);
+  const file = await new GLTFLoader().loadAsync(c.file);
   if (c.pose !== undefined && file.animations[0]) { const mix = new AnimationMixer(file.scene); mix.clipAction(file.animations[0]).play(); mix.setTime(c.pose); }
   const turned = new Group(), group = new Group(); turned.add(...join(file.scene)); if (c.about) turned.rotation.y = Math.PI;
   group.add(turned); group.updateMatrixWorld(true);

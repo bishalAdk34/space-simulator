@@ -21,7 +21,7 @@ export interface Saved {
   /** The ship flown, as seen from outside. */ craft: string;
   /** Who sits in it. */ pilot: string;
 }
-export const FRESH: Saved = { version: 1, log: {}, berth: null, trips: [], target: 'moon', ahead: 0, assist: true, muted: false, action: true, level: 'easy', craft: 'scout', pilot: 'classic', quality: 'medium' };
+export const FRESH: Saved = { version: 1, log: {}, berth: null, trips: [], target: 'moon', ahead: 0, assist: true, muted: false, action: true, level: 'easy', craft: CRAFT[0].id, pilot: 'classic', quality: 'medium' };
 const KEY = 'solar-flight';
 
 const numbers = (v: unknown, n: number): boolean => Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Number.isFinite(x));
