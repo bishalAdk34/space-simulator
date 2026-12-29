@@ -4,7 +4,7 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true, args:
 const page = await browser.newPage({ viewport: { width: 700, height: 700 } }), errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 900)); });
 page.on('pageerror', (e) => errors.push(String(e)));
-await page.goto('http://localhost:5178/?quality=high');
+await page.goto('http://localhost:5178/?quality=high&play');
 await page.waitForFunction(() => window.sim, null, { timeout: 45000 }).catch(() => undefined);
 if (errors.length) console.log(errors.join('\n'));
 const { LOOKS } = await page.evaluate(() => import('/src/data/looks.ts').then((m) => ({ LOOKS: m.LOOKS })));

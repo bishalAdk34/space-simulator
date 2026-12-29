@@ -1,10 +1,12 @@
 import { CustomBlending, Matrix3, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Vector2, Vector3, Vector4, type Blending, type BlendingDstFactor, type BlendingSrcFactor, type Mesh, type Texture } from 'three';
 import type { BodyData } from '../data/bodies';
-import { dot, len, type V3 } from '../math/vec';
+import { add, cross, dot, len, mul, sub, unit, type V3 } from '../math/vec';
 import type { Axes } from '../sim/ephemeris';
 import { AIRS } from '../sim/atmosphere';
 import { SHADOW_GLSL } from '../sim/shadow';
+import type { CloseGround } from './ground';
 import { EQUIRECT, fullScreen } from './screen';
+import { Terrain, type Heights } from './terrain';
 
 /** Radius of what is seen as the surface. The Moon's elevations use a sphere; on Venus it is the cloud tops, 65 km up; others an ellipsoid. */
 export const datum = (b: BodyData): { equator: number; pole: number } =>
@@ -48,7 +50,7 @@ export const SURFACE_GLSL = /* glsl */ `
   uniform vec2 uProj;
   uniform sampler2D uMask;
   uniform vec2 uMaskSize;
-  uniform float uExposure, uC, uR, uSquash, uLux, uFillLux, uLogFar;
+  uniform float uExposure, uC, uR, uSquash, uLux, uFillLux, uLogFar, uHills, uLow;
   varying vec3 vRay; // body axes, squashed; length chosen so that depth along the view axis is 1
   const float PI = 3.14159265;
   ${EQUIRECT}
@@ -58,17 +60,30 @@ export const SURFACE_GLSL = /* glsl */ `
     vec2 p = gl_FragCoord.xy / uMaskSize, d = 3.0 / uMaskSize;
     return min(min(textureLod(uMask, p + d, 0.0).a, textureLod(uMask, p - d, 0.0).a), min(textureLod(uMask, p + vec2(d.x, -d.y), 0.0).a, textureLod(uMask, p + vec2(-d.x, d.y), 0.0).a)) > 0.999;
   }
-  struct Hit { float a, b, miss, edge, cover, root, t; vec3 p, n; };
+  struct Hit { float a, b, miss, edge, cover, root, t, high; bool solid; vec3 p, n; };
+  #ifdef HILLS
+    varying vec3 vP; varying float vHigh; // on the unit sphere; km above it
+  #endif
   Hit hit() {
     Hit h;
     h.a = dot(vRay, vRay); h.b = dot(vRay, uCentre);
     h.miss = length(cross(vRay, uCentre)) / sqrt(h.a);
+    #ifdef HILLS // the ground is known already: vRay leads to it
+      h.edge = h.cover = h.t = 1.0; h.root = 0.0; h.solid = true; h.high = max(vHigh, 0.0);
+      h.p = normalize(vP); h.n = normalize(h.p * vec3(1.0, 1.0, uSquash));
+      return h;
+    #endif
     h.edge = uR - h.miss;                                   // km inside the limb
     h.cover = h.b <= 0.0 ? 0.0 : clamp(h.edge / fwidth(h.miss) + 0.5, 0.0, 1.0);
     h.root = sqrt(max(h.edge * (uR + h.miss) * h.a, 0.0));
     h.t = uC / (h.b + h.root);                              // view depth in km; no cancellation
     h.p = (h.t * vRay - uCentre) / uR;                      // on the unit sphere
     h.n = normalize(h.p * vec3(1.0, 1.0, uSquash));
+    h.solid = h.edge > 0.0 && h.b > 0.0; h.high = 0.0;
+    if (uHills > 0.5) { // hills are drawn over this, so only sky is wanted here
+      if (h.b > 0.0 && h.miss < uR - uLow) discard;
+      h.edge = -1.0; h.cover = 0.0; h.solid = false;
+    }
     return h;
   }
   vec2 mapUv(vec3 p) { return vec2(atan(p.y, p.x) / (2.0 * PI) + 0.5, 0.5 + asin(clamp(p.z / length(p), -1.0, 1.0)) / PI); }
@@ -84,6 +99,12 @@ export const SURFACE_GLSL = /* glsl */ `
     #else
       float z = (uProj.y - t * uProj.x) / t;
       gl_FragDepth = clamp(DEPTH == 0 ? z : z * 0.5 + 0.5, 0.0, 1.0);
+    #endif
+  }
+  /** For ground made of triangles: the same depth as above, where the card's own would not match it. */
+  void meshDepth() {
+    #if DEPTH == 1
+      writeDepth(1.0 / gl_FragCoord.w);
     #endif
   }`;
 
@@ -107,19 +128,52 @@ export class Surface {
     const { equator, pole } = datum(body);
     this.u = {
       uExposure: shared.uExposure, uMask: shared.uMask, uMaskSize: shared.uMaskSize, uAxes: { value: this.axes }, uCentre: { value: this.centre }, uSun: { value: this.sun }, uFill: { value: this.fill },
-      uC: { value: 0 }, uR: { value: equator }, uSquash: { value: equator / pole }, uLux: { value: 0 }, uFillLux: { value: 0 }, uLogFar: { value: 1 },
+      uC: { value: 0 }, uR: { value: equator }, uSquash: { value: equator / pole }, uLux: { value: 0 }, uFillLux: { value: 0 }, uLogFar: { value: 1 }, uHills: { value: 0 }, uLow: { value: 0 },
       uProj: { value: [0, 0] }, uSunPos: { value: this.sunPos }, uShade: { value: this.shade },
     };
   }
 
+  /** Tells the shaders which kind of depth is in use. */
+  protected get mode(): { DEPTH: number } { return { DEPTH: { reversed: 0, log: 1, normal: 2 }[this.depth] }; }
   protected pass(fragment: string, blend: Blend, defines: Record<string, number> = {}): Mesh {
     const { depthWrite = false, ...b } = blend;
     const m = fullScreen(new ShaderMaterial({
       uniforms: this.u, vertexShader: VERTEX, fragmentShader: `${SURFACE_GLSL}\n${fragment}`,
-      defines: { DEPTH: { reversed: 0, log: 1, normal: 2 }[this.depth], ...defines }, transparent: true, ...b, depthTest: false, depthWrite,
+      defines: { ...this.mode, ...defines }, transparent: true, ...b, depthTest: false, depthWrite,
     }));
     this.meshes.push(m);
     return m;
+  }
+
+  /** Direction from the centre to the ship, body axes. The camera may stand elsewhere. */
+  foot: V3 = [0, 0, 1];
+  /** What is drawn only from close by, on worlds one can land on. */
+  close: CloseGround | null = null;
+  /** Height of the ground in a direction from the centre, body axes, km from the datum's equator. A flattened world lies lower towards its poles. */
+  heightAt([x, y, z]: V3): number {
+    const { equator, pole } = datum(this.body), q = (z * equator) / pole, r = Math.hypot(x, y, q);
+    return (equator + (this.heights?.at(Math.atan2(y, x) / (2 * Math.PI) + 0.5, 0.5 + Math.asin(Math.max(-1, Math.min(1, q / r))) / Math.PI) ?? 0)) / r - equator;
+  }
+  /** The same without hills: where heights, and the air, count from. */
+  get level(): number { const { equator, pole } = datum(this.body), [x, y, z] = this.foot; return equator / Math.hypot(x, y, (z * equator) / pole) - equator; }
+  /** Measured hills, once loaded. */
+  heights: Heights | null = null;
+  protected terrain: Terrain | null = null;
+  /** The shader that colours this world's ground, to be used again on its hills. */
+  protected skin: { fragment: string; defines: Record<string, number> } | null = null;
+  setHeights(h: Heights): void {
+    if (!this.skin) return;
+    this.heights = h; this.terrain = new Terrain(this.u, h, `${SURFACE_GLSL}\n${this.skin.fragment}`, { ...this.mode, ...this.skin.defines }); this.close?.moved();
+    this.meshes.splice(this.meshes.length - (this.close?.meshes.length ?? 0), 0, this.terrain.mesh); // under the rocks
+  }
+  /** Lays the hills out round the camera. Tells whether they are drawn. */
+  protected hills(): boolean { return this.terrain?.update(this.local, this.below, this.altitude, datum(this.body).equator) ?? false; }
+  /** Height of the ground below the ship, km. */
+  get ground(): number { return this.heightAt(this.foot); }
+  /** Which way the ground below the ship faces, body axes, over about the length of a ship. */
+  get faces(): V3 {
+    const R = datum(this.body).equator, f = this.foot, on = (d: V3): V3 => mul(unit(d), R + this.heightAt(unit(d))), east = unit(Math.abs(f[2]) > 0.99999 ? [1, 0, 0] : cross([0, 0, 1], f)), north = cross(f, east), s = 0.005 / R, at = (e: number, n: number) => on(add(f, add(mul(east, e), mul(north, n))));
+    return unit(cross(sub(at(s, 0), at(-s, 0)), sub(at(0, s), at(0, -s))));
   }
 
   /** Map position (u, v) under the camera. */

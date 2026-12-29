@@ -73,8 +73,9 @@ export const SOURCES = [
   usgs('Europa_Voyager_GalileoSSI_global_mosaic_500m.tif', 'europa', 'Voyager, Galileo SSI'),
   usgs('Ganymede_Voyager_GalileoSSI_Global_ClrMosaic_1435m.tif', 'ganymede', 'Voyager, Galileo SSI'),
   usgs('Callisto_Voyager_GalileoSSI_global_mosaic_1km.tif', 'callisto', 'Voyager, Galileo SSI'),
-  // Heights, for relief along the day-night line. Turned into slope maps by convert-detail.mjs.
+  // Heights, for hills close by and relief along the day-night line. Turned into height files and slope maps by convert-detail.mjs.
   { file: 'megt90n000eb.img', url: 'https://pds-geosciences.wustl.edu/mgs/mgs-m-mola-5-megdr-l3-v1/mgsl_300x/meg016/megt90n000eb.img', type: 'raw', bytes: 33177600, source: 'NASA PDS, Mars Global Surveyor MOLA gridded topography, 16 pixels per degree', page: 'https://pds-geosciences.wustl.edu/missions/mgs/megdr.html', licence: 'Public domain (NASA)', mission: 'Mars Global Surveyor' },
+  { file: 'ETOPO_2022_v1_60s_N90W180_surface.tif', url: 'https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif', type: 'tif', source: 'NOAA National Centers for Environmental Information, ETOPO 2022 global relief model, 60 arc-seconds, ice surface', page: 'https://www.ncei.noaa.gov/products/etopo-global-relief-model', licence: 'Public domain (NOAA)' },
   { ...usgs('Mercury_Messenger_USGS_DEM_Global_665m_v2.tif', undefined, 'MESSENGER') },
   usgs('Titan_ISS_P19658_Mosaic_Global_4km.tif', 'titan', 'Cassini ISS'),
   {

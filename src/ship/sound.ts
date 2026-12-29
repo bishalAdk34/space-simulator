@@ -17,10 +17,13 @@ function noise(ctx: BaseAudioContext, seconds: number, kind: 'white' | 'pink' | 
 /**
  * Everything the pilot can hear, and nothing else: fans, the hum of the power supply, pumps, engines felt through the hull,
  * relays and alarms. All of it is made here; no recordings. Space outside is silent, and so is the outside camera, bar a trace.
+ * The one exception is a raider blowing up, which is heard from everywhere because it is more fun.
  */
 export class Cabin {
   private readonly out: GainNode;
   private readonly dry: GainNode;
+  /** For blasts: not hushed in the outside views. */
+  private readonly loud: GainNode;
   private readonly level: Record<'air' | 'hum' | 'engine' | 'rattle' | 'jets' | 'cruise', GainNode>;
   private readonly cruiseTone: OscillatorNode[];
   private readonly white: AudioBuffer;
@@ -32,7 +35,7 @@ export class Cabin {
   constructor(private readonly ctx: BaseAudioContext) {
     const c = ctx, gain = (v: number, to: AudioNode) => { const g = c.createGain(); g.gain.value = v; g.connect(to); return g; };
     const limit = c.createDynamicsCompressor(); limit.threshold.value = -14; limit.ratio.value = 6; limit.connect(c.destination);
-    this.out = gain(0, limit); this.dry = gain(1, this.out);
+    this.out = gain(0, limit); this.dry = gain(1, this.out); this.loud = gain(0, limit);
     // A small hard-walled cabin.
     const room = c.createConvolver(), ir = c.createBuffer(2, Math.floor(c.sampleRate * 0.3), c.sampleRate), rnd = random(3);
     for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (rnd() * 2 - 1) * Math.exp(-i / c.sampleRate / 0.045) * 0.3; }
@@ -70,6 +73,20 @@ export class Cabin {
   thud(v: number): void { const t = this.ctx.currentTime; this.hit(t, 70, 1.4, 2.4 * v, 0.22); this.hit(t, 190, 2.5, 1.1 * v, 0.12); this.hit(t, 1200, 2, 0.12 * v, 0.03); }
   /** The guns, felt through the frame they are bolted to. */
   gun(): void { const t = this.ctx.currentTime; this.hit(t, 115, 1.6, 0.55, 0.07); this.hit(t, 1500, 2.5, 0.05, 0.018); }
+  /** A raider blowing up: a crack, a deep boom that falls in pitch, a long roar that dulls as it dies, and bits of wreck going off after. */
+  explosion(): void {
+    const c = this.ctx, t = c.currentTime;
+    const roar = (at: number, from: number, to: number, v: number, fall: number, type: BiquadFilterType = 'lowpass') => {
+      const s = c.createBufferSource(), k = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.white; s.loop = true; s.playbackRate.value = 0.8; k.type = type; k.Q.value = 0.6;
+      k.frequency.setValueAtTime(from, at); k.frequency.exponentialRampToValueAtTime(to, at + fall);
+      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(v, at + 0.006); g.gain.exponentialRampToValueAtTime(1e-4, at + fall);
+      s.connect(k).connect(g).connect(this.loud); s.start(at, (at * 7.3) % 0.7); s.stop(at + fall + 0.02);
+    };
+    const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.7);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.9, t + 0.008); g.gain.exponentialRampToValueAtTime(1e-4, t + 1.3); o.connect(g).connect(this.loud); o.start(t); o.stop(t + 1.35);
+    roar(t, 5000, 1500, 0.5, 0.09, 'highpass'); roar(t, 3200, 90, 1.5, 2.1); roar(t + 0.03, 500, 60, 1.6, 1.5);
+    for (const [d, v] of [[0.22, 0.5], [0.4, 0.36], [0.62, 0.26]]) roar(t + d, 1500, 120, v, 0.4);
+  }
   /** Two calls of the alarm. */
   warn(): void { this.alarm(); this.beep = this.ctx.currentTime + 1.1; }
   private alarm(): void {
@@ -79,7 +96,7 @@ export class Cabin {
 
   update(h: Heard): void {
     const t = this.ctx.currentTime, L = this.level, to = (p: AudioParam, v: number, s: number) => p.setTargetAtTime(v, t, s);
-    to(this.out.gain, this.muted ? 0 : h.inside ? 0.9 : 0.12, 0.15);
+    to(this.out.gain, this.muted ? 0 : h.inside ? 0.9 : 0.12, 0.15); to(this.loud.gain, this.muted ? 0 : 0.6, 0.05);
     const jets = h.jets > 0.05, engine = h.main > 0.05;
     if (jets && !this.jetsOn) this.thud(0.28); if (!jets && this.jetsOn) this.relay(t, 0.14);
     if (engine && !this.engineOn) { this.relay(t, 0.4); this.thud(0.7); } if (!engine && this.engineOn) this.thud(0.35);

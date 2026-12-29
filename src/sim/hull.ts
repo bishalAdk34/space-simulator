@@ -23,13 +23,13 @@ export const heatRadius = (b: BodyData, kelvin: number): number => Math.max(b.me
 export const safeRadius = (b: BodyData): number => heatRadius(b, COMFORT);
 
 /** Air as the ship meets it: density at the level heights are measured from, kg/m^3; how fast it thins, km; heating constant of the gas. */
-interface Breath { density: number; height: number; k: number; /** Nothing solid at that level: below it lie only cloud and pressure. */ deep?: true }
+interface Breath { density: number; height: number; k: number; /** Nothing solid at that level: below it lie only cloud and pressure. */ deep?: true; /** Where it thins faster from some height on, km. */ upper?: { from: number; height: number } }
 // PFS = NASA Planetary Fact Sheets (surface or 1 bar density, scale height). Heating: Sutton & Graves 1971, NASA TR R-376, SI units.
 const AIR_K = 1.7415e-4, CO2_K = 1.9027e-4, H2_K = 0.6556e-4;
 export const BREATH: Record<string, Breath> = {
   earth: { density: 1.217, height: 7.25, k: AIR_K }, // PFS; the height is the mean up to 60 km, where entry happens, in the US Standard Atmosphere 1976
   mars: { density: 0.016, height: 11, k: CO2_K }, // PFS
-  venus: { density: 0.21, height: 5, k: CO2_K, deep: true }, // cloud tops at 65 km: 0.1 bar and 243 K (Venus International Reference Atmosphere)
+  venus: { density: 65, height: 11.35, k: CO2_K, upper: { from: 65, height: 5 } }, // PFS at the ground; the height is the mean up to the cloud tops at 65 km, where 0.1 bar and 243 K give 0.21 (Venus International Reference Atmosphere)
   titan: { density: 5.2, height: 40, k: AIR_K }, // from 1.47 bar and 94 K at the ground (Huygens, Fulchignoni et al. 2005); height is the mean up to 500 km
   jupiter: { density: 0.16, height: 27, k: H2_K, deep: true }, // PFS, 1 bar
   saturn: { density: 0.19, height: 59.5, k: H2_K, deep: true }, // PFS, 1 bar
@@ -41,7 +41,7 @@ const VACUUM = 1e-10; // kg/m^3: thinner than this does nothing worth counting
 export function airDensity(id: string, height: number): number {
   const a = BREATH[id];
   if (!a) return 0;
-  const d = a.density * Math.exp(-Math.max(0, height) / a.height);
+  const h = Math.max(0, height), over = a.upper ? Math.max(0, h - a.upper.from) : 0, d = a.density * Math.exp(-(h - over) / a.height - (over ? over / a.upper!.height : 0));
   return d < VACUUM ? 0 : d;
 }
 /** No ground to land on: a star, or a world of cloud. */

@@ -1,8 +1,8 @@
 import type { V3 } from '../math/vec';
 
 /** What a key or pad button asks for once, as opposed to a control that is held. */
-export type Command = 'assist' | 'cruise' | 'auto' | 'target-' | 'target+' | 'time-' | 'time+' | 'light' | 'sound' | 'view' | 'view-' | 'pick' | 'jump' | 'scan' | 'log' | 'settings' | 'back' | 'list' | 'help' | 'credits' | 'close';
-const KEYS: Record<string, Command> = { KeyZ: 'assist', KeyC: 'cruise', KeyJ: 'jump', KeyX: 'scan', KeyO: 'log', KeyP: 'settings', KeyG: 'auto', BracketLeft: 'target-', BracketRight: 'target+', Comma: 'time-', Period: 'time+', KeyL: 'light', KeyM: 'sound', KeyV: 'view', KeyT: 'pick', Tab: 'list', KeyH: 'help', KeyK: 'credits', Escape: 'close' };
+export type Command = 'assist' | 'cruise' | 'auto' | 'target-' | 'target+' | 'time-' | 'time+' | 'light' | 'sound' | 'view' | 'view-' | 'pick' | 'jump' | 'land' | 'scan' | 'log' | 'settings' | 'back' | 'list' | 'help' | 'credits' | 'close';
+const KEYS: Record<string, Command> = { KeyZ: 'assist', KeyC: 'cruise', KeyJ: 'jump', KeyN: 'land', KeyX: 'scan', KeyO: 'log', KeyP: 'settings', KeyG: 'auto', BracketLeft: 'target-', BracketRight: 'target+', Comma: 'time-', Period: 'time+', KeyL: 'light', KeyM: 'sound', KeyV: 'view', KeyT: 'pick', Tab: 'list', KeyH: 'help', KeyK: 'credits', Escape: 'close' };
 // Standard pad layout: https://w3c.github.io/gamepad/#remapping
 const PAD: Record<number, Command> = { 0: 'auto', 1: 'back', 2: 'cruise', 3: 'assist', 8: 'view', 9: 'help', 10: 'light', 11: 'pick', 14: 'target-', 15: 'target+' };
 

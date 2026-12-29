@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BODIES, body } from '../../src/data/bodies';
-import { add, dot, len, mul, sub, unit, type V3 } from '../../src/math/vec';
+import { add, angle, dot, len, mul, sub, unit, type V3 } from '../../src/math/vec';
 import { Clock } from '../../src/sim/clock';
 import { LocalWorld } from '../../src/sim/galaxy';
 import { galaxy } from './catalogue';
@@ -104,6 +104,17 @@ describe('autopilot', () => {
       console.log(`${from} to ${to}: ${t.toFixed(0)} s, top ${top.toExponential(2)} km/s, lowest ${least.toFixed(0)} km`);
     });
   }
+  it.each([[1, 0, 0], [-1, 0.3, 0.2], [0, 0, -1]] as V3[])('lines up, cruises and arrives with hands off, starting towards %s', (...d) => {
+    const { s, run } = setup('earth', d as unknown as V3, 408); expect(s.lineUp('moon')).toBe(true); run(12); expect(s.cruising).toBe(true); expect(s.pilot).toBeNull();
+    run(110); expect(s.cruising).toBe(false); expect(s.home).toBe('moon');
+  });
+  it('a pilot who steers off the course is left alone', () => {
+    const { s, run } = setup('earth', [1, 0, 0], 408); s.lineUp('moon'); run(12); run(3, { push: [0, 0, 0], turn: [0, 1, 0] }); run(1); const f = s.forward; run(2); expect(s.holding).toBe(false); expect(angle(f, s.forward)).toBeLessThan(0.02);
+  });
+  it('will not line up under the floor, and steering cancels it', () => {
+    const a = setup('earth', [1, 0, 0], 100); expect(a.s.lineUp('moon')).toBe(false); expect(a.s.liningUp).toBe(false);
+    const b = setup('earth', [1, 0, 0], 408); b.s.lineUp('moon'); b.run(0.2, { push: [0, 0, 0], turn: [0, 1, 0] }); expect(b.s.liningUp).toBe(false); expect(b.s.cruising).toBe(false);
+  });
   it('lets go when the pilot steers', () => {
     const { s, run } = setup('earth', [1, 0, 0], 408); s.goTo('moon'); run(0.2, { push: [0, 0, 0], turn: [0, 1, 0] }); expect(s.pilot).toBeNull();
   });

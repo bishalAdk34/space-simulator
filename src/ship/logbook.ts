@@ -1,5 +1,6 @@
 import { body } from '../data/bodies';
 import { entry, LOGGED } from '../data/log';
+import type { Level } from '../game/raid';
 import type { Trip } from '../save';
 import { STARS } from '../data/destinations';
 
@@ -37,14 +38,16 @@ export function drawLog(panel: HTMLElement, log: Readonly<Record<string, string>
   panel.replaceChildren(side, page);
 }
 
-export interface Choices { quality: string; muted: boolean; action: boolean; kept: boolean }
-export function drawSettings(panel: HTMLElement, now: Choices, on: { quality(q: 'low' | 'medium' | 'high'): void; sound(): void; action(): void; restart(): void }): void {
+export interface Choices { quality: string; level: Level; muted: boolean; action: boolean; kept: boolean }
+export function drawSettings(panel: HTMLElement, now: Choices, on: { quality(q: 'low' | 'medium' | 'high'): void; level(l: Level): void; sound(): void; action(): void; restart(): void; /** Null when already there. */ home: (() => void) | null }): void {
   const row = (name: string, ...parts: HTMLElement[]) => { const r = make('div', '', 'row'), b = make('span'); b.append(...parts); r.append(make('span', name), b); return r; };
   const pick = (['low', 'medium', 'high'] as const).map((q) => { const b = make('button', q[0].toUpperCase() + q.slice(1)); b.setAttribute('aria-pressed', String(q === now.quality)); b.addEventListener('click', () => on.quality(q)); return b; });
+  const levels = (['easy', 'normal', 'hard'] as const).map((l) => { const b = make('button', l[0].toUpperCase() + l.slice(1)); b.setAttribute('aria-pressed', String(l === now.level)); b.addEventListener('click', () => on.level(l)); return b; });
   const sound = make('button', now.muted ? 'Off' : 'On'); sound.addEventListener('click', on.sound);
   const action = make('button', now.action ? 'On' : 'Off'); action.addEventListener('click', on.action);
   const again = make('button', 'Erase logbook and place'); let sure = false;
   again.addEventListener('click', () => { if (!sure) { sure = true; again.textContent = 'Press again to erase for good'; return; } on.restart(); });
-  panel.replaceChildren(make('h2', 'Settings'), row('Picture quality', ...pick), make('p', 'Changing it reloads the game and brings you back to your last orbit.', 'dim'), row('Asteroids and aliens on the way', action), row('Sound', sound), row('Start over', again),
+  const away = make('button', 'Home screen'), home = on.home; if (home) away.addEventListener('click', home);
+  panel.replaceChildren(make('h2', 'Settings'), ...(home ? [row('Leave this flight', away)] : []), row('Picture quality', ...pick), make('p', 'Changing it reloads the game and brings you back to your last orbit.', 'dim'), row('Asteroids and aliens on the way', action), ...(now.action ? [row('Difficulty', ...levels)] : []), row('Sound', sound), row('Start over', again),
     make('p', now.kept ? 'Your place and logbook are saved in this browser as you fly.' : 'This browser refuses to store anything, so nothing will be saved.', 'dim'));
 }

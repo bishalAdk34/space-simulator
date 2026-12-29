@@ -1,3 +1,6 @@
+import { PILOTS } from './data/crew';
+import { CRAFT } from './data/ships';
+import type { Level } from './game/raid';
 import { LOGGED } from './data/log';
 import type { V3 } from './math/vec';
 
@@ -14,8 +17,11 @@ export interface Saved {
   target: string;
   /** How far the game's clock runs ahead of the real one, ms. */ ahead: number;
   assist: boolean; muted: boolean; /** Asteroids and aliens on the way. */ action: boolean; quality: Quality;
+  level: Level;
+  /** The ship flown, as seen from outside. */ craft: string;
+  /** Who sits in it. */ pilot: string;
 }
-export const FRESH: Saved = { version: 1, log: {}, berth: null, trips: [], target: 'moon', ahead: 0, assist: true, muted: false, action: true, quality: 'medium' };
+export const FRESH: Saved = { version: 1, log: {}, berth: null, trips: [], target: 'moon', ahead: 0, assist: true, muted: false, action: true, level: 'easy', craft: 'scout', pilot: 'classic', quality: 'medium' };
 const KEY = 'solar-flight';
 
 const numbers = (v: unknown, n: number): boolean => Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Number.isFinite(x));
@@ -34,6 +40,9 @@ export function parse(text: string | null): Saved {
   if (typeof d.target === 'string' && LOGGED.includes(d.target)) out.target = d.target;
   if (typeof d.ahead === 'number' && d.ahead >= 0 && d.ahead < 200 * 365.25 * 864e5) out.ahead = d.ahead;
   if (typeof d.assist === 'boolean') out.assist = d.assist;
+  if (CRAFT.some((c) => c.id === d.craft)) out.craft = d.craft as string;
+  if (PILOTS.some((p) => p.id === d.pilot)) out.pilot = d.pilot as string;
+  if (d.level === 'easy' || d.level === 'normal' || d.level === 'hard') out.level = d.level;
   if (typeof d.action === 'boolean') out.action = d.action;
   if (typeof d.muted === 'boolean') out.muted = d.muted;
   if (d.quality === 'low' || d.quality === 'medium' || d.quality === 'high') out.quality = d.quality;

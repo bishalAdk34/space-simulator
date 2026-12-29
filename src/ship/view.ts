@@ -4,7 +4,10 @@ import { FILTER_FROM } from '../sim/exposure';
 import type { Ship } from '../sim/ship';
 import { Cockpit, type Action } from './cockpit';
 import { attitude, lamps, orbit, travel, type Lamp, type Readout } from './displays';
+import { craft } from '../data/ships';
+import { Crew } from './crew';
 import { Exterior } from './exterior';
+import { drop, loadModel } from './model';
 import { RaidView } from '../game/scene';
 import type { Raid } from '../game/raid';
 
@@ -26,6 +29,9 @@ export class ShipView {
   readonly camera = new PerspectiveCamera(60, 1, 0.03, 4000);
   readonly cockpit = new Cockpit();
   readonly exterior = new Exterior();
+  readonly crew = new Crew();
+  /** The stick, lever and pedals as seen through the windows from outside. */
+  private readonly twins = [this.cockpit.stick, this.cockpit.throttle, this.cockpit.pedals.L, this.cockpit.pedals.R].map((of) => { const copy = of.clone(); this.exterior.cabin.add(copy); return { of, copy }; });
   readonly near = new RaidView();
   private raid: Raid | null = null;
   private readonly bank = new Quaternion();
@@ -56,7 +62,7 @@ export class ShipView {
 
   constructor(private readonly ship: Ship) {
     this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
-    this.glow[0].position.set(-0.2, -0.232, -0.7); this.glow[1].position.set(0.2, -0.232, -0.7); this.flood.position.set(0, 0.27, -0.56);
+    this.cockpit.touch = (at) => this.crew.press(at); this.flood.position.set(0, 0.27, -0.56);
     this.scene.add(this.sun, this.sun.target, this.fill, this.fill.target, this.bounce, ...this.glow, this.flood, this.cockpit.group, this.exterior.group);
     this.glass.add(...this.cockpit.panes);
     this.setView('cockpit');
@@ -66,14 +72,31 @@ export class ShipView {
   get inside(): boolean { return this.mode === 'cockpit'; }
   setInside(v: boolean): void { this.setView(v ? 'cockpit' : 'orbit'); }
 
+  /** Least light in the cabin, so that it can always be made out. */
+  lift = 0;
+  private worn = 'scout';
+  /** Changes the ship seen from outside. False if its file is missing or broken; the ship then stays as it was. */
+  async wear(id: string): Promise<boolean> {
+    const c = craft(id); this.worn = c.id;
+    const m = c.file ? await loadModel(c).catch((e: unknown) => { console.warn(`No model for ${c.name}`, e); return null; }) : null;
+    if (this.worn !== c.id) { if (m) drop(m); return true; } // another was chosen meanwhile
+    if (c.file && !m) return false;
+    this.exterior.wear(m); this.shadowsStale = true; return true;
+  }
   /** Shows what the ship meets on its way. */
   meet(raid: Raid): void { this.raid = raid; }
   /** A blow to the hull. */
   jolt(v: number): void { this.shake = Math.max(this.shake, v); }
 
+  /** Looks in at the pilot through the Scout's window, while the outside camera is on. */
+  portrait = false;
+
   setView(mode: View): void {
+    document.body.classList.toggle('chase', mode === 'chase');
     const v = mode === 'cockpit'; this.mode = mode; this.trail.copy(this.ship.attitude); this.head.yaw = this.head.pitch = 0;
     this.cockpit.group.visible = this.glass.visible = v; this.exterior.group.visible = !v && mode !== 'nose'; this.shadowsStale = true;
+    (v || mode === 'nose' ? this.cockpit.group : this.exterior.cabin).add(this.crew.group); this.crew.faceless = v;
+    this.glow.forEach((g, i) => { g.position.set(i ? 0.2 : -0.2, -0.232, -0.7); if (!v) g.position.add(this.exterior.cabin.position); });
     const c = this.sun.shadow.camera, s = v ? 1.45 : 5; c.left = c.bottom = -s; c.right = c.top = s; c.near = 0.1; c.far = v ? 6 : 24; c.updateProjectionMatrix();
     this.sun.shadow.bias = v ? -0.0004 : -0.0012; this.sun.shadow.normalBias = v ? 0.0025 : 0.012; this.sun.target.position.set(0, v ? -0.2 : 0, v ? -0.05 : 1.6);
   }
@@ -103,11 +126,18 @@ export class ShipView {
       cam.position.copy(this.sway).add(new Vector3(q(71, 113) * 1.5, q(89, 127) * 1.5, 0)).add(new Vector3(-Math.sin(h.yaw) * 0.06, 0, (1 - Math.cos(h.yaw)) * -0.05));
     } else {
       const o = this.orbit; this.look.setFromAxisAngle(new Vector3(0, 1, 0), o.yaw).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), o.pitch));
-      cam.position.set(0, 0, o.distance).applyQuaternion(this.look).add(PIVOT);
+      if (this.portrait) cam.position.set(-0.4, 0, 1.85).applyQuaternion(this.look).add(this.exterior.cabin.position).add(new Vector3(0, -0.22, -0.2)); // beside the menu, not behind it
+      else cam.position.set(0, 0, o.distance).applyQuaternion(this.look).add(PIVOT);
     }
     cam.quaternion.copy(this.look); cam.updateMatrixWorld();
-    this.cockpit.animate(dt, push, [s.spin[0] * 2.4, s.spin[1] * 2.8, s.spin[2] * 1.2], s.lever, state);
-    this.exterior.animate(s.out.main, s.felt, s.out.turn, Math.min(1, 900 * this.exposure));
+    // While dodging, the ship slides rather than turns: the stick is what slides it.
+    const d = this.raid, dodge = d && d.armed ? d : null, one = (x: number) => Math.max(-1, Math.min(1, x)), turn = [one(s.spin[0] * 2.4 + (dodge ? dodge.vy / 34 : 0)), one(s.spin[1] * 2.8), one(s.spin[2] * 1.2 - (dodge ? dodge.vx / 34 : 0))];
+    this.cockpit.animate(dt, push, turn, s.lever, state);
+    if (this.inside || (this.exterior.open && this.mode !== 'nose')) {
+      const a = dodge?.lock; this.crew.update(dt, this.cockpit, { sway: this.sway, turn, fire: !!d?.shots.some((k) => k.age < 0.12), glance: a && d ? { yaw: -Math.atan2(a.x - d.x, -a.z), pitch: Math.atan2(a.y - d.y, -a.z) } : null, shake: Math.min(1, this.shake / 12) });
+      if (this.crew.moved) this.shadowsStale = true; for (const { of, copy } of this.twins) { copy.position.copy(of.position); copy.quaternion.copy(of.quaternion); }
+    }
+    this.exterior.animate(s.out.main, s.felt, s.out.turn, Math.min(1, 900 * this.exposure), this.raid?.power ?? 0);
     if (this.inside) { // one display a frame
       const c = this.cockpit, i = this.turn++ % 6;
       if (i < 3) { const d = c.screens[i]; [attitude, orbit, travel][i](d.canvas.getContext('2d')!, r); d.texture.needsUpdate = true; }
@@ -137,7 +167,7 @@ export class ShipView {
     const eye = e < FILTER_FROM ? FILTER_FROM * Math.min(6, Math.sqrt(FILTER_FROM / e)) : e, lum = Math.min(6000, Math.max(0.002, SCREEN / eye)) * eye;
     for (const d of this.cockpit.screens) d.material.emissiveIntensity = lum; for (const d of this.cockpit.lamps) d.material.emissiveIntensity = lum * 0.8;
     this.cockpit.labels.material.emissiveIntensity = lum * 0.45;
-    for (const g of this.glow) g.intensity = this.inside ? lum * 0.028 : 0;
+    for (const g of this.glow) { g.intensity = this.portrait ? 1.1 : this.inside ? lum * 0.028 : this.exterior.open ? lum * 0.3 : 0; g.color.setHex(this.portrait ? 0xffeedd : 0xe6a23c); }
     this.flood.intensity = this.lampOn && this.inside ? lum * 1.6 : 0;
     this.flood.visible = this.lampOn || this.clock < 0.05; // a lamp that is off still costs time; the first frame prepares both ways
     this.cockpit.glass.uSun.value.copy(sun); this.cockpit.glass.uLight.value.set(...l.sunLux).multiplyScalar(e);
@@ -146,7 +176,7 @@ export class ShipView {
     g.uGlow.value.set(1, 0.34 + 0.12 * hot, 0.06 + 0.12 * hot).multiplyScalar(shine); g.uTime.value = this.clock % 1000;
     if (hot > 0) g.uWind.value.set(...s.wind).normalize().applyQuaternion(back);
     // On the way the drive's glow fills the cabin, so it is never dark.
-    const travel = this.raid?.power ?? 0; this.bounce.intensity = Math.max(this.bounce.intensity, travel * (this.inside ? 0.55 : 1.1));
+    const travel = this.raid?.power ?? 0; this.bounce.intensity = Math.max(this.bounce.intensity, travel * (this.inside ? 0.55 : 1.1), this.lift);
     // The same fire lights the ship.
     this.bounce.color.setRGB(1, 1, 1);
     if (hot > 0) { const b = Math.min(4, shine * 0.6), w = b / (b + this.bounce.intensity + 1e-9); this.bounce.color.setRGB(1, 1 - 0.5 * w, 1 - 0.75 * w); this.bounce.intensity = Math.min(8, this.bounce.intensity + b); }

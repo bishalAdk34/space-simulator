@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { LANE, Raid } from '../../src/game/raid';
+import { DAMAGE, LANE, LEVELS, Raid, REPAIR, type Level } from '../../src/game/raid';
 import { random } from '../../src/ship/material';
 
 const GO = { travelling: true, open: true }, STILL = { x: 0, y: 0 };
 type Pilot = (r: Raid) => { x: number; y: number };
-function trip(seed: number, seconds: number, fly: Pilot, dt = 1 / 60, fire = false) {
+function trip(seed: number, seconds: number, fly: Pilot, dt = 1 / 60, fire = false, level: Level = 'hard') {
   const r = new Raid(random(seed)), n = { rock: 0, bolt: 0, aliens: 0, fire: 0 };
+  r.level = level;
   for (let t = 0; t < seconds; t += dt) { r.update(dt, fly(r), GO, true, fire); for (const e of r.events.splice(0)) if (e in n) n[e as keyof typeof n]++; }
   return { r, n };
 }
@@ -20,7 +21,36 @@ const careful: Pilot = (r) => {
   const l = Math.hypot(x, y); return l < 0.15 ? STILL : { x: x / l, y: y / l };
 };
 
+/** A beginner: sees only what is close, one key at a time, a third of a second late, and looks away now and then. */
+const beginner = (seed: number): Pilot => {
+  const rnd = random(seed + 500), late: { x: number; y: number }[] = []; let away = 0;
+  return (r) => {
+    if (away > 0) away -= 1 / 60; else if (rnd() < 0.004) away = 1.2;
+    let want = STILL as { x: number; y: number };
+    if (away <= 0) for (const o of [...r.rocks.filter((k) => k.threat), ...r.bolts]) { const t = -o.z / o.vz; if (t < 0 || t > 1.8) continue; const dx = r.x - (o.x + o.vx * t), dy = r.y - (o.y + o.vy * t); want = Math.abs(dx) > Math.abs(dy) ? { x: (Math.abs(r.x) > 24 ? -r.x : dx) > 0 ? 1 : -1, y: 0 } : { x: 0, y: (Math.abs(r.y) > 15 ? -r.y : dy) > 0 ? 1 : -1 }; break; }
+    late.push(want); return late.length > 20 ? late.shift()! : STILL;
+  };
+};
+/** Share of 65-second trips survived, and hull left on average. */
+function chances(level: Level, pilot: (seed: number) => Pilot, fire = false) {
+  let alive = 0, left = 0; const N = 40;
+  for (let s = 1; s <= N; s++) {
+    const r = new Raid(random(s)), fly = pilot(s); r.level = level; let hull = 1;
+    for (let t = 0; t < 65 && hull > 0; t += 1 / 60) { r.update(1 / 60, fly(r), GO, true, fire); hull = Math.min(1, hull + 1 / 60 / 120); for (const e of r.events.splice(0)) { if (e === 'rock' || e === 'bolt') hull -= DAMAGE[e] * LEVELS[level].damage; if (e === 'raider down') hull = Math.min(1, hull + REPAIR); } }
+    if (hull > 0) { alive++; left += hull; }
+  }
+  return { alive: alive / N, left: left / Math.max(1, alive) };
+}
+
 describe('raid', () => {
+  it('a beginner gets to the Moon on easy, and each level is harder than the last', () => {
+    const [e, n, h] = (['easy', 'normal', 'hard'] as const).map((l) => chances(l, beginner));
+    expect(e.alive).toBeGreaterThan(0.95); expect(n.alive).toBeGreaterThan(0.6); expect(n.alive).toBeLessThanOrEqual(e.alive); expect(h.alive).toBeLessThan(n.alive);
+  });
+  it('the pilot can move the guns from one target to the next', () => {
+    const { r } = trip(3, 17, careful); expect(r.aliens.length).toBe(2); expect(r.next()).toBe(true); const a = r.picked; expect(r.next()).toBe(true); r.update(1 / 60, STILL, GO); const first = r.lock; r.next(); r.update(1 / 60, STILL, GO); expect(r.lock).not.toBe(first); expect(a).not.toBeNull();
+    const l = r.picked!; r.aliens = r.aliens.filter((k) => k !== l); r.rocks = r.rocks.filter((k) => k !== l); r.update(1 / 60, STILL, GO); expect(r.picked).toBeNull();
+  });
   it('sitting still gets hit; dodging mostly does not', () => {
     let still = 0, safe = 0;
     for (let s = 1; s <= 8; s++) { const a = trip(s, 60, () => STILL).n, b = trip(s, 60, careful).n; still += a.rock + a.bolt; safe += b.rock + b.bolt; }
@@ -37,6 +67,12 @@ describe('raid', () => {
     const hunt: Pilot = (r) => { const a = r.aliens.find((k) => k.age > 1); if (!a) return careful(r); const x = (a.x - r.x) / 8, y = (a.y - r.y) / 8, l = Math.max(1, Math.hypot(x, y)); return { x: x / l, y: y / l }; };
     let hits = 0, idle = 0; for (let s = 1; s <= 6; s++) { hits += trip(s, 60, hunt, 1 / 60, true).r.tally.raiders; idle += trip(s, 60, () => STILL, 1 / 60, true).r.tally.raiders; }
     expect(hits / 6).toBeGreaterThan(2.5); expect(idle).toBeLessThan(hits * 0.8);
+  });
+  it('a raider brought down blows up once, and the fire goes out', () => {
+    const r = new Raid(random(1)), dead = { x: 0, y: 0, z: -100, age: 5, seat: 0, wait: 99, leaving: false, roll: 0, vx: 0, vy: 0, life: 1, hurt: 0 };
+    r.update(1 / 60, STILL, GO); r.aliens = [dead]; let downs = 0, most = 0;
+    for (let i = 0; i < 60; i++) { r.update(1 / 60, STILL, GO, true, true); downs += r.events.splice(0).filter((e) => e === 'raider down').length; most = Math.max(most, r.bursts.filter((b) => b.blast).length); }
+    expect(downs).toBe(1); expect(most).toBe(1); for (let i = 0; i < 180; i++) r.update(1 / 60, STILL, { travelling: false, open: false }); expect(r.bursts).toHaveLength(0);
   });
   it('counts points', () => { const { r } = trip(4, 60, careful, 1 / 60, true), t = r.tally; expect(t.rocks).toBeGreaterThan(0); expect(t.score).toBe(t.raiders * 100 + t.rocks * 20 + t.dodged * 5); });
   it('shots do not slip through at a low frame rate', () => { const a = trip(4, 60, careful, 1 / 60, true).r.tally.rocks, b = trip(4, 60, careful, 1 / 12, true).r.tally.rocks; expect(b).toBeGreaterThan(a * 0.4); });

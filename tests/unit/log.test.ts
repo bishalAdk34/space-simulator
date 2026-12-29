@@ -39,11 +39,11 @@ describe('logbook', () => {
 });
 
 describe('saved games', () => {
-  const good = { version: 1, log: { moon: '2026-12-28T12:00:00.000Z' }, berth: { home: 'moon', r: [2000, 0, 0], v: [0, 1.5, 0], q: [0, 0, 0, 1] }, trips: [{ to: 'mars', end: 'arrived', score: 340, raiders: 2, rocks: 5, dodged: 8, at: '2026-12-28T12:00:00.000Z' }], target: 'mars', ahead: 5000, assist: false, muted: true, action: false, quality: 'high' };
+  const good = { version: 1, log: { moon: '2026-12-28T12:00:00.000Z' }, berth: { home: 'moon', r: [2000, 0, 0], v: [0, 1.5, 0], q: [0, 0, 0, 1] }, trips: [{ to: 'mars', end: 'arrived', score: 340, raiders: 2, rocks: 5, dodged: 8, at: '2026-12-28T12:00:00.000Z' }], target: 'mars', ahead: 5000, assist: false, muted: true, level: 'normal', craft: 'cl505', pilot: 'jungle-jim', action: false, quality: 'high' };
   it('come back whole', () => expect(parse(JSON.stringify(good))).toEqual(good));
   it('damage is dropped piece by piece', () => {
-    const d = parse(JSON.stringify({ ...good, log: { ...good.log, vulcan: '2026-01-01', mars: 'x' }, berth: { ...good.berth, r: [null, 0, 0] }, trips: [{ ...good.trips[0], score: 'many' }, good.trips[0], null], target: '<b>', ahead: -1, quality: 'ultra' }));
-    expect(d.log).toEqual(good.log); expect(d.berth).toBeNull(); expect(d.trips).toEqual(good.trips); expect(d.target).toBe('moon'); expect(d.ahead).toBe(0); expect(d.quality).toBe('medium'); expect(d.muted).toBe(true);
+    const d = parse(JSON.stringify({ ...good, log: { ...good.log, vulcan: '2026-01-01', mars: 'x' }, berth: { ...good.berth, r: [null, 0, 0] }, trips: [{ ...good.trips[0], score: 'many' }, good.trips[0], null], target: '<b>', pilot: 'nobody', ahead: -1, quality: 'ultra' }));
+    expect(d.log).toEqual(good.log); expect(d.berth).toBeNull(); expect(d.trips).toEqual(good.trips); expect(d.target).toBe('moon'); expect(d.pilot).toBe('classic'); expect(d.ahead).toBe(0); expect(d.quality).toBe('medium'); expect(d.muted).toBe(true);
   });
   it.each([null, '', '{', '[]', 'null', '7', '{"version":2}'])('%s starts afresh', (t) => expect(parse(t).berth).toBeNull());
 });

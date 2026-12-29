@@ -4,3 +4,6 @@ dist
 shots
 public/textures
 public/data
+
+# Its licence allows use in a game, but not handing out the file.
+public/ships/sparrow.glb
