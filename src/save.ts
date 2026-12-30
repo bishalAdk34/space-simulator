@@ -39,7 +39,7 @@ export function parse(text: string | null): Saved {
   if (b && LOGGED.includes(b.home) && numbers(b.r, 3) && numbers(b.v, 3) && numbers(b.q, 4) && Math.hypot(...b.r) > 1 && Math.abs(Math.hypot(...b.q) - 1) < 0.01) out.berth = { home: b.home, r: b.r, v: b.v, q: b.q };
   const count = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1e9;
   if (Array.isArray(d.trips)) out.trips = d.trips.filter((t) => t && LOGGED.includes(t.to) && ['arrived', 'stopped', 'lost'].includes(t.end) && [t.score, t.raiders, t.rocks, t.dodged].every(count) && !Number.isNaN(Date.parse(t.at))).slice(0, TRIPS_KEPT).map(({ to, end, score, raiders, rocks, dodged, at }) => ({ to, end, score, raiders, rocks, dodged, at }));
-  for (const k of ['rescue', 'titan']) { const won = d.missions?.[k]; if (won === 'gold' || won === 'silver') out.missions[k] = won; }
+  for (const k of ['rescue', 'titan', 'blockade']) { const won = d.missions?.[k]; if (won === 'gold' || won === 'silver') out.missions[k] = won; }
   if (typeof d.target === 'string' && LOGGED.includes(d.target)) out.target = d.target;
   if (typeof d.ahead === 'number' && d.ahead >= 0 && d.ahead < 200 * 365.25 * 864e5) out.ahead = d.ahead;
   if (typeof d.assist === 'boolean') out.assist = d.assist;

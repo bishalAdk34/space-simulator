@@ -3,7 +3,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import { fullScreen } from '../render/screen';
 import { random } from '../ship/material';
 import { portal, width } from './portal';
-import { FAR, type Raid } from './raid';
+import { FAR, girth, type Raid } from './raid';
 import { type Saucer, SKIN } from './saucer';
 
 const NOISE = /* glsl */ `
@@ -71,6 +71,7 @@ export class RaidView {
   private readonly world = new Group();
   private readonly u = { uSun: { value: new Vector3(0, 1, 0) }, uTime: { value: 0 }, uFlow: { value: 0 }, uPower: { value: 0 }, uFlash: { value: 0 }, uShift: { value: new Vector3() }, uTurn: { value: new Matrix4() }, uProj: { value: [1, 1] } };
   private readonly rocks: InstancedMesh[];
+  /** The small fighters: always the craft made in code, so that they are told apart. */ private readonly darts: InstancedMesh;
   private readonly aliens: InstancedMesh; private saucers = false;
   private readonly gates: InstancedMesh;
   private readonly bolts: Mesh<InstancedBufferGeometry, ShaderMaterial>;
@@ -93,7 +94,7 @@ export class RaidView {
     this.rocks = [11, 23, 37, 51].map((s) => new InstancedMesh(boulder(s), stone, MAX_ROCKS * 2));
     const shell = new ShaderMaterial({ side: 2, uniforms: u, vertexShader: `attribute vec4 aPaint; varying vec4 vPaint; varying vec3 vN, vP; varying float vFar; void main() { vPaint = aPaint; ${FACE} }`,
       fragmentShader: `${LIT} varying vec4 vPaint; uniform float uTime; void main() { vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n; vec3 v = normalize(-vP); float shine = pow(max(dot(n, normalize(uSun + v)), 0.0), 40.0); gl_FragColor = vec4(vPaint.a > 0.5 ? vPaint.rgb * vPaint.a * (0.85 + 0.15 * sin(uTime * 9.0)) : lit(vPaint.rgb * 1.6, n) + shine * 0.7, 1.0); }` });
-    this.aliens = new InstancedMesh(raider(), shell, MAX_ALIENS);
+    this.aliens = new InstancedMesh(raider(), shell, MAX_ALIENS); this.darts = new InstancedMesh(raider(), shell.clone(), MAX_ALIENS); (this.darts.material as ShaderMaterial).uniforms = u;
     this.gates = new InstancedMesh(new PlaneGeometry(2, 2), portal(u.uTime), 4); this.gates.renderOrder = 1;
     const ring = new ShaderMaterial({ uniforms: u, transparent: true, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 vUv; varying float vKind; void main() { vKind = instanceMatrix[0].w; vUv = uv * 2.0 - 1.0; vec4 c = modelViewMatrix * vec4(instanceMatrix[3].xyz, 1.0); c.xy += position.xy * length(instanceMatrix[0].xyz); gl_Position = projectionMatrix * c; }',
       fragmentShader: 'varying vec2 vUv; varying float vKind; void main() { vec2 a = abs(vUv); float e = max(a.x, a.y), w = fwidth(e) * 3.0; float line = smoothstep(1.0, 1.0 - w * 0.5, e) * smoothstep(1.0 - w * 1.6, 1.0 - w, e) * step(0.62, min(a.x, a.y)); if (vKind > 1.5) line = max(step(a.x, 0.09) * step(0.45, a.y), step(a.y, 0.09) * step(0.45, a.x)); gl_FragColor = vec4((vKind > 0.5 ? vec3(0.95, 0.88, 0.70) : vec3(1.0, 0.13, 0.04)) * line, line); }' });
@@ -160,8 +161,8 @@ export class RaidView {
         vec3 glow = mix(vec3(1.0, 0.20, 0.03), vec3(1.0, 0.55, 0.16), hot), heart = mix(vec3(1.0, 0.62, 0.25), vec3(1.0, 0.96, 0.86), hot);
         gl_FragColor = vec4((glow * halo * 1.1 + heart * core * 5.0) * nose * fade * vLight, 1.0); }`, 'attribute vec3 aGo; varying float vAge;');
     this.shots.geometry.setAttribute('aGo', new InstancedBufferAttribute(new Float32Array(MAX_SHOTS * 3), 3).setUsage(DynamicDrawUsage));
-    this.world.add(this.gates, this.shots, ...this.rocks, this.aliens, this.rings, this.orbs, streaks, this.bolts); this.scene.add(glow, this.world);
-    for (const m of [...this.rocks, this.aliens, this.gates, this.rings, this.orbs]) { m.frustumCulled = false; m.instanceMatrix.setUsage(DynamicDrawUsage); m.count = 0; }
+    this.world.add(this.gates, this.shots, ...this.rocks, this.aliens, this.darts, this.rings, this.orbs, streaks, this.bolts); this.scene.add(glow, this.world);
+    for (const m of [...this.rocks, this.aliens, this.darts, this.gates, this.rings, this.orbs]) { m.frustumCulled = false; m.instanceMatrix.setUsage(DynamicDrawUsage); m.count = 0; }
   }
 
   /** Raiders fly this craft from now on. */
@@ -187,12 +188,15 @@ export class RaidView {
     for (const o of r.bits) { if (n[o.shape] >= MAX_ROCKS * 2) continue; p.set(o.x - r.x, o.y - r.y, o.z); q.setFromAxisAngle(s.set(1, 0.4, 0.2).normalize(), o.turn); const w = o.size * Math.min(1, (2 - o.age) * 2); /* wreckage burns away before it gets here */ m.compose(p, q, o.wreck ? s.set(w * 1.1, w * 0.3, w * 0.6) : s.setScalar(o.size)); if (o.wreck) m.elements[3] = Math.max(0.01, 1 - o.age / 1.8); this.rocks[o.shape].setMatrixAt(n[o.shape]++, m); }
     const mark = (x: number, y: number, z: number, size: number, kind: number) => { m.compose(p.set(x - r.x, y - r.y, z), q.identity(), s.setScalar(size)); m.elements[3] = kind; this.rings.setMatrixAt(k++, m); };
     // The gunsight: a cross dead ahead, and corners on whatever the guns have picked.
-    if ((r.power > 0.5 || r.aliens.some((o) => o.post)) && r.armed) { mark(r.x, r.y, -115, 2.6, 2); if (r.lock) mark(r.lock.x, r.lock.y, r.lock.z, 'size' in r.lock ? r.lock.size * 1.75 : 11 * (r.lock.big ?? 1), 1); }
+    if ((r.power > 0.5 || r.aliens.some((o) => o.post)) && r.armed) { mark(r.x, r.y, -115, 2.6, 2); if (r.lock) mark(r.lock.x, r.lock.y, r.lock.z, 'size' in r.lock ? r.lock.size * 1.75 : 11 * girth(r.lock), 1); }
+    for (const o of r.aliens) if (o.dive === 'in' && o.z < -10) mark(o.x, o.y, o.z, 13, 0); // it comes straight at the ship
     this.rocks.forEach((x, i) => { x.count = n[i]; x.instanceMatrix.needsUpdate = true; }); this.rings.count = k; this.rings.instanceMatrix.needsUpdate = true;
     r.gates.slice(0, 4).forEach((g, i) => { p.set(g.x - r.x, g.y - r.y, g.z); m.lookAt(s.set(0, 0, 0), p, new Vector3(0, 1, 0)); q.setFromRotationMatrix(m); m.compose(p, q, s.setScalar(g.size)); m.elements[3] = width(g.age, g.shut); m.elements[7] = Math.abs(g.x * 0.013) % 1; m.elements[11] = 0; this.gates.setMatrixAt(i, m); }); this.gates.count = Math.min(4, r.gates.length); this.gates.instanceMatrix.needsUpdate = true;
     // A saucer turns about itself, tipped to show its dome.
     const tip = new Quaternion().setFromAxisAngle(s.set(1, 0, 0), 0.32), whirl = new Quaternion();
-    let a = 0; for (const o of r.aliens) if (o.age > 0 && a < MAX_ALIENS) { q.setFromAxisAngle(s.set(0, 0, 1), o.roll); if (o.leaving) q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.min(Math.PI, (o.age - 12) * 1.6))); if (this.saucers) q.multiply(tip).multiply(whirl.setFromAxisAngle(s.set(0, 1, 0), time * (o.big ? 0.25 : 0.9) + o.seat)); this.aliens.setMatrixAt(a++, m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q, s.setScalar(o.big ?? 1))); }
+    let a = 0, f = 0; for (const o of r.aliens) if (o.age > 0 && o.kind === 'dart' && f < MAX_ALIENS) { q.setFromAxisAngle(s.set(0, 0, 1), o.roll); if (o.leaving || o.dive === 'back') q.multiply(whirl.setFromAxisAngle(s.set(0, 1, 0), Math.PI)); this.darts.setMatrixAt(f++, m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q, s.setScalar(girth(o)))); }
+    this.darts.count = f; this.darts.instanceMatrix.needsUpdate = true;
+    for (const o of r.aliens) if (o.age > 0 && o.kind !== 'dart' && a < MAX_ALIENS) { q.setFromAxisAngle(s.set(0, 0, 1), o.roll); if (o.leaving) q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.min(Math.PI, (o.age - 12) * 1.6))); if (this.saucers) q.multiply(tip).multiply(whirl.setFromAxisAngle(s.set(0, 1, 0), time * (o.big ? 0.25 : 0.9) + o.seat)); this.aliens.setMatrixAt(a++, m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q, s.setScalar(girth(o)))); }
     this.aliens.count = a; this.aliens.instanceMatrix.needsUpdate = true;
     const b = this.bolts.geometry, at = b.attributes.aAt as InstancedBufferAttribute, c = Math.min(MAX_SHOTS, r.bolts.length); for (let i = 0; i < c; i++) at.setXYZW(i, r.bolts[i].x - r.x, r.bolts[i].y - r.y, r.bolts[i].z, 0);
     for (let i = 0; i < c; i++) this.orbs.setMatrixAt(i, m.compose(p.set(r.bolts[i].x - r.x, r.bolts[i].y - r.y, r.bolts[i].z), q.identity(), s.setScalar(1.9)));

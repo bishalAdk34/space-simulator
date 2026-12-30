@@ -118,6 +118,7 @@ export class Ship {
   spin: V3 = [0, 0, 0];
   home = 'earth';
   assist = true;
+  /** Raiders hold the drive down: it runs, but gets nowhere. */ snared = false;
   cruising = false;
   /** Cruise lever, 0 to 1, and present cruise speed in km/s. */
   lever = 1;
@@ -548,7 +549,8 @@ export class Ship {
       if (left < 0.01 * arrivalHeight(t) && !this.within(t.id, w)) { this.setCruise(false, w); this.events.push({ kind: 'arrived', value: 0 }); return; }
       want = Math.min(want, approach(Math.abs(left), t));
     }
-    if (this.pilot?.stage === 'travel' && !this.noJump(this.pilot.target, w)) this.jumpTo(this.pilot.target, w);
+    if (this.snared) want = Math.min(want, 1e-4 * height);
+    if (this.pilot?.stage === 'travel' && !this.snared && !this.noJump(this.pilot.target, w)) this.jumpTo(this.pilot.target, w);
     // Heading for the surface, always leave room to stop; heading away, build up speed with weight.
     this.cruiseSpeed = Math.min(top * 1.02, this.cruiseSpeed + (want - this.cruiseSpeed) * (1 - Math.exp(-dt / (want > this.cruiseSpeed && !this.boosting ? 1.6 : 0.5))));
     this.position = move(this.position, mul(this.forward, this.cruiseSpeed * dt));

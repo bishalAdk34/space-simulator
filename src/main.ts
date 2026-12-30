@@ -16,6 +16,7 @@ import { Hud } from './ship/hud';
 import { Input, type Command } from './ship/input';
 import { present } from './ship/model';
 import { pilot, PILOTS } from './data/crew';
+import { Blockade, GOLD as CLEAN, LEGS, RADIO as CONTROL, WAVES as ROUNDS, type Kept as Stop } from './game/blockade';
 import { AIR, beside, BESIDE, GOLD, HATCH, lit, NAME, PACE, RADIO, Rescue, step } from './game/rescue';
 import { Stranded } from './game/stranded';
 import { CALLS, COLONY, GOLD as BEST, HELP, RADIO as CALLED, Siege, type Kept } from './game/siege';
@@ -134,7 +135,7 @@ async function start(): Promise<void> {
     const b = body(ship.home), r = ship.fromHome(world), o = orbitOf(r, ship.velocity, b.gm), q = ship.attitude;
     return Number.isFinite(o.high) && o.low - world.radius(b) > cruiseFloor(b) ? { home: b.id, r, v: ship.velocity, q: [q.x, q.y, q.z, q.w] } : null;
   };
-  const note = () => { if (!rescue && !siege && !ground && !tour) berth = orbitHere() ?? berth; }; // a mission leaves the player's own place alone
+  const note = () => { if (!rescue && !siege && !blockade && !ground && !tour) berth = orbitHere() ?? berth; }; // a mission leaves the player's own place alone
   const moor = (b: Berth) => { const p = world.position(b.home); ship.put({ anchor: p.anchor, offset: add(p.offset, b.r) }, world); ship.velocity = b.v; ship.attitude.set(...b.q); u.position = ship.position; u.clock.warp = 1; settle = true; pace.reset(); raid.reset(); };
   addEventListener('pagehide', () => { note(); save(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { note(); save(); } });
@@ -191,12 +192,17 @@ async function start(): Promise<void> {
   const back = () => menu(booth ? 4 : hangar ? 3 : 1);
   const brief = () => {
     briefing = true; const won = missions.rescue;
-    home.show([{ text: 'Rescue on the Moon', main: true, act: () => cut(() => launch()) }, { text: 'Defend Titan', act: () => muster() }, { text: 'Back', act: () => menu(1) }], `${NAME} is stranded on the Moon with ${AIR / 60} minutes of air.\nFind the strobe, land beside it, and bring ${NAME} home to Earth.\n\n${won ? `Best result: ${won}` : `For gold: ${GOLD.air * 100}% air left on boarding, ${GOLD.health * 100}% health at home`}`);
+    home.show([{ text: 'Rescue on the Moon', main: true, act: () => cut(() => launch()) }, { text: 'Defend Titan', act: () => muster() }, { text: 'Run the blockade', act: () => orders() }, { text: 'Back', act: () => menu(1) }], `${NAME} is stranded on the Moon with ${AIR / 60} minutes of air.\nFind the strobe, land beside it, and bring ${NAME} home to Earth.\n\n${won ? `Best result: ${won}` : `For gold: ${GOLD.air * 100}% air left on boarding, ${GOLD.health * 100}% health at home`}`);
   };
   /** How many ships to take along to Titan. */
   const muster = () => {
     const won = missions.titan;
     home.show([...[3, 2].map((n) => ({ text: `Take ${n} ships with you`, main: n === 3, act: () => cut(() => defend(n)) })), { text: 'Straight to the streets', act: () => cut(() => assault()) }, { text: 'Back', act: () => brief() }], `Invaders are attacking the people of ${COLONY} on Titan.\nBeat their fighters over the houses, land, get out, and clear the streets on foot.\n\n${won ? `Best result: ${won}` : `For gold: ${BEST.colony * 100}% of the station still standing, and no more than ${BEST.driven} of your wing driven off`}`);
+  };
+  /** What the run to Neptune is about. */
+  const orders = () => {
+    const won = missions.blockade;
+    home.show([{ text: 'Set off', main: true, act: () => cut(() => breakOut()) }, { text: 'Back', act: () => brief() }], `Invaders have cut off the outer stations. Carry medicine to Mars, Jupiter, Saturn and Neptune.\nThey strike on every trip, with more ships each time. Dodge, and shoot down every one. You fly alone.\n\n${won ? `Best result: ${won}` : `For gold: no more than ${CLEAN.hits[raid.level]} hits on the whole way, without losing the ship`}`);
   };
   /** Leaves the home screen for the pilot's seat, and sets off at once if a destination was picked there. */
   const play = (to?: string) => { if (home.open) cut(() => { if (berth) moor(berth); else { sunrise(); board(sunward()); } if (to) { target = to; command('cruise'); } }); };
@@ -225,7 +231,7 @@ async function start(): Promise<void> {
   };
   /** Ends the mission without a word. */
   const unwatch = () => { view.guest = null; if (shownFrom) { view.setView(shownFrom); view.orbit.distance = 13; } shownFrom = null; };
-  const quit = () => { unwatch(); endGround(); rescue = null; siege = null; raid.wings = []; result = null; stranded.hide(); hud.mission(null); hud.beacon(null, '', view.camera); };
+  const quit = () => { unwatch(); endGround(); rescue = null; siege = null; blockade = null; ship.snared = false; raid.wings = []; result = null; stranded.hide(); hud.mission(null); hud.beacon(null, '', view.camera); };
   const TASKS: Partial<Record<Rescue['stage'], string>> = { fly: 'Fly to the Moon', search: 'Land near the beacon', walk: `${NAME} is walking to the ship`, home: `Bring ${NAME} home to Earth` };
   /** Everything about the mission, once a frame, after the ship has moved. */
   const rescueStep = (dt: number) => {
@@ -319,6 +325,45 @@ async function start(): Promise<void> {
     const task = m.stage === 'fly' ? 'Lead your wing to Titan' : !m.busy ? (m.last ? 'They are beaten' : 'Get ready') : mother ? `Destroy the mothership, ${Math.ceil((mother.life / (LEVELS[raid.level].raiderLife * MOTHER.life)) * 100)}% left` : `Wave ${m.wave} of ${m.waves}, ${foes.length} left`;
     hud.mission({ task, name: COLONY, value: `${Math.ceil(m.colony * 100)}%`, share: m.colony, low: m.colony < 0.3 });
   };
+  // The run to the outer stations: an ambush on every trip, and the drive held down until all of them are beaten.
+  let blockade: Blockade | null = null, stop: { berth: Berth } & Stop | null = null;
+  const ambushed = (): boolean => blockade?.stage === 'fight';
+  const breakOut = (from?: typeof stop) => {
+    quit(); stop = from ?? null; result = null;
+    if (from) { moor(from.berth); ship.hull.sound = 1; blockade = Blockade.again(raid.level, from); stop = { ...from, losses: blockade.losses }; hud.say(`Press G to fly to ${body(blockade.trip.to).name}.`, 9); }
+    else { sunrise(); board(sunward()); blockade = new Blockade(raid.level); hud.radio(CONTROL.call, 14); hud.say('Press G to fly to Mars.', 9); sound?.radio(); }
+    target = blockade.trip.to;
+  };
+  /** Everything about the run, once a frame, after the ship and the raiders have moved. */
+  const blockadeStep = (dt: number, deep: boolean) => {
+    const m = blockade; if (!m) return;
+    const b = ship.nearest, foes = raid.aliens.filter((a) => a.post), mother = foes.find((a) => a.big);
+    m.update(hud.open ? 0 : dt, { deep: deep && b.height > 2e6, there: ship.home === m.trip.to && b.body.id === m.trip.to && !ship.cruising && !ship.pilot && b.height < arrivalHeight(b.body) * 1.5, left: foes.length, lost: !!ship.hull.lost });
+    for (const e of m.events.splice(0)) {
+      const radio = (text: string) => { hud.radio(text); sound?.radio(); };
+      if (e === 'ambush') { ship.snared = true; sound?.warn(); radio(CONTROL.ambush[m.leg]); hud.say('Ambush! Arrows or W A S D to dodge, Space to shoot, T for the next target.', 6); }
+      if (e === 'wave' || e === 'mother') {
+        const w = m.now; raid.send(w.raiders, w.mother, w.darts, w.guns); sound?.warn(); sound?.tear(0.8); if (w.mother) radio(CONTROL.mother);
+        const many = (n: number, one: string) => (n ? [`${n} ${one}${n > 1 ? 's' : ''}`] : []), who = [...many(w.raiders, 'raider'), ...many(w.darts, 'fighter'), ...many(w.guns, 'gunship')]; hud.say(w.mother ? 'The mothership' : `Wave ${m.sent} of ${m.trip.waves.length}: ${who.join(' and ')}`, 4);
+      }
+      if (e === 'beaten') hud.say('Wave beaten. More are coming.', 3);
+      if (e === 'clear') { ship.snared = false; radio(CONTROL.clear); hud.say(ship.cruising ? `All of them are down. On to ${body(m.trip.to).name}.` : `All of them are down. Press G to fly on to ${body(m.trip.to).name}.`, 5); }
+      if (e === 'port') { const at = LEGS[m.leg - 1], o = orbitHere(); ship.hull.sound = 1; if (o) stop = { berth: o, leg: m.leg, hits: m.hits, kills: m.kills, losses: m.losses }; target = m.trip.to; radio(`${at.station}: ${CONTROL.port[m.leg - 1]}`); hud.say(`${at.station} reached. Press G to fly to ${body(target).name}.`, 10); }
+      if (e === 'won' || e === 'lost') {
+        const medal = m.medal, again = stop, show = () => {
+          drawResult(hud.panel('result'), { title: medal ? 'The blockade is broken' : 'The ship was lost', text: medal ? (medal === 'gold' ? 'Gold. They never stood a chance.' : 'Silver. You broke through, and every station has its medicine.') : `You were on the way to ${body(m.trip.to).name}.`,
+            rows: [['Stations reached', `${m.leg} of ${LEGS.length}`, m.leg === LEGS.length], ['Waves beaten', `${m.beaten} of ${ROUNDS}`, m.beaten === ROUNDS], ['Hits taken', String(m.hits), m.hits <= CLEAN.hits[m.level]], ['Ships lost', String(m.losses + (medal ? 0 : 1)), !!medal && !m.losses], ['Invaders you shot down', String(m.kills), false]],
+            buttons: [...(medal ? [] : [{ text: again ? `Try again from ${body(again.berth.home).name}` : 'Try again', act: () => cut(() => breakOut(again ?? undefined)) }]), ...(medal || again ? [{ text: medal ? 'Fly it again' : 'Start over', act: () => cut(() => breakOut()) }] : []), { text: 'Home screen', act: () => goHome() }, { text: 'Keep flying', act: () => hud.show(null) }] });
+          if (hud.open !== 'result') hud.show('result'); hud.panel('result').focus();
+        };
+        if (medal && missions.blockade !== 'gold') missions.blockade = medal;
+        quit(); if (e === 'lost') result = show; else { hud.endFact(); show(); } // after a loss the screen goes dark first
+        note(); save(); return;
+      }
+    }
+    const to = body(m.trip.to).name, task = m.stage !== 'fight' ? (m.stage === 'clear' ? `Fly on to ${to}` : `Fly to ${to}`) : !m.busy ? (m.sent === m.trip.waves.length ? 'They are beaten' : 'Get ready') : mother ? `Destroy the mothership, ${Math.ceil((mother.life / (LEVELS[raid.level].raiderLife * MOTHER.life)) * 100)}% left` : `Wave ${m.sent} of ${m.trip.waves.length}, ${foes.length} left`;
+    hud.mission({ task, name: 'Waves beaten', value: `${m.beaten} / ${ROUNDS}`, share: m.beaten / ROUNDS, low: false });
+  };
   // The station itself. `base` is its place on Titan, in Titan's own axes; `perch` is where the ship hangs over it, metres in the station's axes.
   type Tale = { colony: number; ships: number; driven: number; kills: number };
   const war = new WarView(), hero = new Hero(), TITAN = body('titan'), PERCH: V3 = [0, 95, 270]; war.group.add(hero.group); view.yard.add(war.group);
@@ -410,14 +455,14 @@ async function start(): Promise<void> {
   // Looking round a world from space. The camera leaves the ship, and the flight stands still until it is back.
   let tour: { cam: Tour; places: readonly Sight[]; at: number; /** The flight's own time. The clock may run ahead meanwhile, to bring daylight. */ time: number; ship: V3; sweep: { from: number; to: number; t: number; time: number } | null } | null = null;
   const sightReach = (b: BodyData): number => Math.max(landReach(b), 1.6 * arrivalHeight(b), 4 * b.meanRadius);
-  const canLook = (): boolean => !tour && !settle && !ending && !rescue && !siege && !ground && !ship.cruising && !ship.jumping && !ship.pilot && !ship.aim && !ship.hull.lost && ship.nearest.height < sightReach(ship.nearest.body);
+  const canLook = (): boolean => !tour && !settle && !ending && !rescue && !siege && !blockade && !ground && !ship.cruising && !ship.jumping && !ship.pilot && !ship.aim && !ship.hull.lost && ship.nearest.height < sightReach(ship.nearest.body);
   const guidebook = new Guidebook((i) => visit(i), (c) => command(c));
   /** A world's axes. Other stars have none that are known, so theirs are only a frame to look round in. */
   const frameOf = (id: string) => u.states.get(id)?.axes ?? { x: [1, 0, 0] as V3, y: [0, 1, 0] as V3, z: [0, 0, 1] as V3 };
   const inFrame = (id: string, d: V3): V3 => { const { x, y, z } = frameOf(id); return [dot(d, x), dot(d, y), dot(d, z)]; }, outOf = (id: string, d: V3): V3 => { const { x, y, z } = frameOf(id); return add(add(mul(x, d[0]), mul(y, d[1])), mul(z, d[2])); };
   const lookRound = () => {
     const b = ship.nearest.body;
-    if (!canLook()) { hud.say(rescue || siege || ground ? 'Not now. People are counting on you.' : ship.cruising || ship.jumping || ship.pilot || ship.aim ? 'Stop the drive first, then look round.' : `Too far away to look round. Press G to go to ${named(target)} first.`); return; }
+    if (!canLook()) { hud.say(rescue || siege || blockade || ground ? 'Not now. People are counting on you.' : ship.cruising || ship.jumping || ship.pilot || ship.aim ? 'Stop the drive first, then look round.' : `Too far away to look round. Press G to go to ${named(target)} first.`); return; }
     note(); save(); scan.stop(); hud.endFact(); hud.hidePrompt(); hud.say('', 0);
     const { equator, pole } = datum(b), R = b.meanRadius, d = unit(inFrame(b.id, mul(world.to(b.id, ship.position), -1))), from = placeOf(d, equator / pole);
     const cam = new Tour(b, { ...from, range: ship.nearest.height, tilt: 0 }, equator / pole), places = sights(b.id), wide = b.kind === 'hole' ? 16 * R /* a camera is not torn apart */ : (b.id === 'saturn' ? 3.4 : 2.3) * R;
@@ -496,6 +541,8 @@ async function start(): Promise<void> {
       if (c === 'land') { if (perch && !glide) { glide = { from: perch, tilt: 0.27, t: 0 }; hud.say('Going down to the landing field', 5); hud.endFact(); } else if (ship.landed) hud.say('They need you here. Press E to get out.', 4); else if (!perch && !ship.grounding) ship.land(world); return; }
       if (['cruise', 'auto', 'jump', 'scan', 'boost'].includes(c)) { hud.say('Titan needs you. Clear the streets first.', 3); return; }
     }
+    if (ambushed() && ['cruise', 'auto', 'jump', 'land', 'scan'].includes(c)) { hud.say('They have hold of your drive. Shoot them all down first.', 3); return; }
+    if (blockade && ['list', 'target-', 'target+'].includes(c)) { hud.say(`The next stop is ${body(target).name}. Press G to fly there.`, 3); return; }
     if (c in SWITCHES) { sound?.click(); pressed[c as Action] = 0.15; }
     if (c === 'assist') { ship.assist = !ship.assist; hud.say(ship.assist ? 'Assist on: turning and side drift stop by themselves' : 'Assist off: every push keeps going until you stop it'); }
     if (fighting() && (c === 'cruise' || c === 'auto' || c === 'jump' || c === 'land' || c === 'scan')) { hud.say('Titan needs you. Destroy the invaders first.', 3); return; }
@@ -527,10 +574,10 @@ async function start(): Promise<void> {
     }
     if (c === 'boost' && !ship.startBoost() && !ship.boosting && !ship.hull.lost) hud.say(ship.landed ? 'Boost works in flight. Press N to take off first.' : ship.jumping ? 'The jump drive is as fast as it gets' : ship.grounding ? 'No boost while the autopilot lands or climbs' : `Boost is ${Math.floor(ship.boost * 100)}% full. It works once it is full.`, 3);
     if (c === 'target-' || c === 'target+') { target = nextTarget(target, c === 'target+' ? 1 : -1); if (ship.pilot) ship.release(); }
-    if (c === 'pick' && (fighting() || ((action || siege) && (ship.cruising || ship.jumping)))) { if (raid.next()) sound?.click(); else hud.say('Nothing in reach to shoot at', 2); }
-    else if (c === 'pick') { target = TARGETS.reduce((a, b) => (ship.offNose(b.id, world) < ship.offNose(a.id, world) ? b : a)).id; hud.say(`Destination: ${body(target).name}`); }
+    if (c === 'pick' && (fighting() || ambushed() || ((action || siege || blockade) && (ship.cruising || ship.jumping)))) { if (raid.next()) sound?.click(); else hud.say('Nothing in reach to shoot at', 2); }
+    else if (c === 'pick' && !blockade) { target = TARGETS.reduce((a, b) => (ship.offNose(b.id, world) < ship.offNose(a.id, world) ? b : a)).id; hud.say(`Destination: ${body(target).name}`); }
     if (c === 'time-' || c === 'time+') {
-      if (rescue || siege || ground) hud.say(`Not now. ${rescue ? `${NAME} is` : 'The people of Titan are'} counting on you.`);
+      if (rescue || siege || blockade || ground) hud.say(`Not now. ${rescue ? `${NAME} is` : blockade ? 'The outer stations are' : 'The people of Titan are'} counting on you.`);
       else if (c === 'time+' && (ship.cruising || ship.hovering || ship.pilot || ship.aim)) hud.say('Time can only run faster in free fall');
       else { u.clock.warp = c === 'time+' ? Math.min(10000, u.clock.warp * 10) : Math.max(1, u.clock.warp / 10); hud.say(`Time ×${u.clock.warp.toLocaleString('en')}`, 2); }
     }
@@ -555,7 +602,7 @@ async function start(): Promise<void> {
   const pick = (x: number, y: number) => view.pick((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2);
   const input = new Input(canvas, command, (x, y) => { const a = tour ? null : pick(x, y); if (a) command(a); return !!a; }, () => !tour && view.mode !== 'orbit');
   canvas.addEventListener('pointermove', (e) => { if (!e.buttons && !tour) canvas.style.cursor = pick(e.clientX, e.clientY) ? 'pointer' : 'default'; });
-  addEventListener('keydown', (e) => { if (views[e.code] && !home.open && !tour && !rescue && !siege && !ground) { scan.stop(); views[e.code](); board(e.code === 'Digit1' ? sunward() : undefined); } });
+  addEventListener('keydown', (e) => { if (views[e.code] && !home.open && !tour && !rescue && !siege && !blockade && !ground) { scan.stop(); views[e.code](); board(e.code === 'Digit1' ? sunward() : undefined); } });
   /** In the opening orbit the ship flies towards the sunrise. */
   const sunward = (): V3 => sub(place('sun'), place('earth'));
 
@@ -589,13 +636,13 @@ async function start(): Promise<void> {
     // On the way, the same controls slide the ship out of trouble. Under autopilot it keeps its own course.
     const steer = { x: 0, y: 0 }, travelling = (ship.cruising || ship.jumping) && !ship.grounding && !ship.hull.lost && !settle;
     if (len(c.turn) > 0.2 || len(c.push) > 0.2) moved = true; if (ship.aim) { ship.aim = target; moved = true; } if (ship.pilot) moved = false; // guidance is for those flying by hand
-    const trouble = action || !!siege, battle = fighting() && !ship.hull.lost && !settle; // a mission has its raiders whatever the settings say
+    const trouble = action || !!siege || !!blockade, battle = (fighting() || ambushed()) && !ship.hull.lost && !settle; // a mission has its raiders whatever the settings say
     if ((travelling && trouble) || battle) {
       steer.x = c.push[0]; steer.y = c.push[1] + c.push[2];
       if (ship.pilot || battle) { steer.x -= c.turn[1]; steer.y += c.turn[0]; c.turn = [0, 0, 0]; }
       const l = Math.max(1, Math.hypot(steer.x, steer.y)); steer.x /= l; steer.y /= l; c.push = [0, 0, 0];
     }
-    if (rescue || siege || ground || len(c.push) > 0 || ship.cruising || ship.grounding || (ship.nearest.height < 20 && ship.assist && !ship.landed) || (ship.air > 0 && !ship.landed) || ship.hull.skin > HULL_CAUTION || scan.target || ship.boosting) u.clock.warp = 1;
+    if (rescue || siege || blockade || ground || len(c.push) > 0 || ship.cruising || ship.grounding || (ship.nearest.height < 20 && ship.assist && !ship.landed) || (ship.air > 0 && !ship.landed) || ship.hull.skin > HULL_CAUTION || scan.target || ship.boosting) u.clock.warp = 1;
     if (c.lever && view.mode === 'orbit') { view.orbit.distance = Math.min(60, Math.max(8, view.orbit.distance * Math.exp(-c.lever * 2))); c.lever = 0; }
     if (c.lever) { ship.lever = Math.min(1, Math.max(0, ship.lever + c.lever)); if (ship.cruising) hud.say(`Cruise lever ${Math.round(ship.lever * 100)}%`, 1.5); }
     // The ship belongs to the body whose gravity rules it and travels with it round the Sun.
@@ -631,7 +678,8 @@ async function start(): Promise<void> {
     contact = Math.max(0, contact - dt);
     // Trouble keeps clear of the start and the end of a trip.
     const bound = ship.pilot?.target ?? (ship.holding ? ship.aim : null), goal = bound ? body(bound) : null, left = goal ? len(world.to(goal.id, ship.position)) - world.radius(goal) - arrivalHeight(goal) : Infinity;
-    raid.update(hud.open ? 0 : dt, steer, { travelling, open: ship.nearest.height > cruiseFloor(ship.nearest.body) * 3 && left > (goal ? arrivalHeight(goal) * 4 : 0), battle }, trouble, input.fire && !hud.open);
+    const open = ship.nearest.height > cruiseFloor(ship.nearest.body) * 3 && left > (goal ? arrivalHeight(goal) * 4 : 0);
+    raid.update(hud.open ? 0 : dt, steer, { travelling, open, battle, planned: !!blockade }, trouble, input.fire && !hud.open);
     raid.flow += dt * 300 * ship.surge; // the dust rushes by
     if (ship.pilot && onTrip) onTrip = ship.pilot.target;
     if (!travelling && onTrip && !ship.hull.lost) { const text = finish('stopped'); if (text) hud.say(text, 7); }
@@ -639,7 +687,8 @@ async function start(): Promise<void> {
       if (e === 'start') { onTrip = target; hud.say(ship.pilot ? 'Dodge with the arrow keys or W A S D. Hold Space to shoot.' : 'W A S D to dodge, Space to shoot. Arrow keys steer.', 6); }
       if (e === 'shot') { sound?.gun(); view.jolt(3); }
       if (e === 'raider down') { sound?.explosion(); view.jolt(7); ship.hull.sound = Math.min(1, ship.hull.sound + REPAIR); ship.fillBoost(RECHARGE); hud.say('Raider destroyed. Hull repaired a little.', 2); }
-      if (e === 'raider down' && fighting()) siege!.kills++;
+      if (e === 'raider down' && fighting()) siege!.kills++; if (e === 'raider down' && blockade) blockade.kills++;
+      if (e === 'dive') { hud.say('Fighter coming straight at you!', 1.6); sound?.whoosh(); }
       if (e === 'mate down') { sound?.explosion(); view.jolt(4); }
       if (e === 'wing out') { const w = raid.wings.findLastIndex((k) => k.out && !k.away); hud.radio(`${CALLS[w]}: ${CALLED.hit}`); sound?.radio(); }
       if (e === 'aliens') { hud.say('Raiders ahead. Keep moving. T switches target.', 4); sound?.warn(); }
@@ -647,6 +696,7 @@ async function start(): Promise<void> {
       if (e === 'near') sound?.whoosh();
       if (e === 'tap' && !ship.hull.lost) { sound?.struck(0.45); view.jolt(9); }
       if (e === 'knock' && !ship.hull.lost) { sound?.struck(0.75, true); view.jolt(16); }
+      if ((e === 'rock' || e === 'bolt') && blockade) blockade.hits++;
       if (e === 'rock' || e === 'bolt') { ship.hull.hurt(DAMAGE[e] * LEVELS[raid.level].damage, 'struck'); sound?.struck(e === 'rock' ? 1 : 0.6, e === 'rock'); view.jolt(e === 'rock' ? 26 : 14); }
     }
     hud.raid((travelling && trouble) || battle ? { hull: ship.hull.sound, score: raid.tally.score, hot: raid.hot, help: battle && siege ? (siege.calls ? (siege.rest ? `Help in ${Math.ceil(siege.rest)} s` : `Y calls help (${siege.calls})`) : 'No help left') : undefined } : null);
@@ -660,7 +710,7 @@ async function start(): Promise<void> {
         else { log[id] = new Date(u.clock.time).toISOString(); note(); save(); hud.say(`${k}: ${v}\n${body(id).name} is in the logbook, ${Object.keys(log).length} of ${TARGETS.length}. Press O to read it.`, 9); }
       }
     }
-    if (!settle) { rescueStep(dt); siegeStep(dt); groundStep(dt, moves); }
+    if (!settle) { rescueStep(dt); siegeStep(dt); blockadeStep(dt, travelling && open && !ship.jumping); groundStep(dt, moves); }
     // Dangers, each told once as it begins.
     const tell = (key: keyof typeof warned, now: boolean, text: string) => { if (now && !warned[key]) hud.say(text, 7); warned[key] = now; };
     if (!settle && !hull.lost) {
@@ -695,17 +745,17 @@ async function start(): Promise<void> {
     hud.beacon(rescue ? beaconAt : onFoot() ? foeAt : null, rescue ? beaconText : foeText, view.camera);
     hud.track(onFoot() ? craftAt : null, ground?.hero.hold ?? 0, craftText, view.camera);
     hud.photos(!hud.open && u.photographed);
-    hud.guide(!hud.open && !settle && !fighting() && !ground && !scan.target && (ship.cruising || ship.grounding || (input.idle < 12 && (moved || !!ship.landed))) ? nextStep(ship, world, target) : null);
+    hud.guide(!hud.open && !settle && !fighting() && !ambushed() && !ground && !scan.target && (ship.cruising || ship.grounding || (input.idle < 12 && (moved || !!ship.landed))) ? nextStep(ship, world, target) : null);
     // By hand, show where the nose has to go until it is there.
     const busy = !!hud.open || settle || !!scan.target || !!hull.lost, way = !busy && !ship.pilot && !ship.jumping && (ship.liningUp || (ship.cruising && !ship.holding)) && !(ship.home === target && ship.nearest.height < arrivalHeight(body(target)) * 1.5) ? ship.course(target, world) : null;
     hud.aim(way, raid.power > 0.5 && action ? null : ship.forward, u.camera);
-    if (ground && !siege && (ground.stage !== 'won' || ship.landed)) { const g = ground, offers = [...(perch && !glide ? [{ key: 'N', text: `Land beside ${COLONY}`, command: 'land' }] : []), ...(ship.landed && !onFoot() ? [{ key: 'E', text: g.stage === 'won' ? 'Get out' : 'Get out and fight', command: 'door' }] : []), ...(ship.landed && !onFoot() && g.stage === 'won' ? [{ key: 'N', text: 'Take off', command: 'land' }] : []), ...(g.beside && g.stage === 'won' ? [{ key: 'E', text: 'Climb in', command: 'door' }] : [])]; hud.offer(busy ? [] : offers); } else hud.offer(!busy && !fighting() && (input.idle < 15 || (ship.cruising && !ship.pilot) || ship.liningUp || ship.grounding || !!ship.landed) ? choices(ship, world, target).filter((k) => !(rescue?.stage === 'walk' && k.command === 'land')).map((k) => (rescue?.stage === 'search' && k.text === 'Land on the Moon' ? { ...k, text: `Land beside ${NAME}` } : k)).concat(canLook() ? [{ key: 'I', text: 'Look round', command: 'explore' }] : []) : []);
+    if (ground && !siege && (ground.stage !== 'won' || ship.landed)) { const g = ground, offers = [...(perch && !glide ? [{ key: 'N', text: `Land beside ${COLONY}`, command: 'land' }] : []), ...(ship.landed && !onFoot() ? [{ key: 'E', text: g.stage === 'won' ? 'Get out' : 'Get out and fight', command: 'door' }] : []), ...(ship.landed && !onFoot() && g.stage === 'won' ? [{ key: 'N', text: 'Take off', command: 'land' }] : []), ...(g.beside && g.stage === 'won' ? [{ key: 'E', text: 'Climb in', command: 'door' }] : [])]; hud.offer(busy ? [] : offers); } else hud.offer(!busy && !fighting() && !ambushed() && (input.idle < 15 || (ship.cruising && !ship.pilot) || ship.liningUp || ship.grounding || !!ship.landed) ? choices(ship, world, target).filter((k) => !(blockade && k.command === 'list') && !(rescue?.stage === 'walk' && k.command === 'land')).map((k) => (rescue?.stage === 'search' && k.text === 'Land on the Moon' ? { ...k, text: `Land beside ${NAME}` } : k)).concat(canLook() ? [{ key: 'I', text: 'Look round', command: 'explore' }] : []) : []);
     // The recording starts so that its engines ease off as the feet touch.
     if (ship.settling !== null && !settle && timeToTouch(ship.settling) < SETTLES) sound?.land(); else if (ship.settling === null && !ship.landed) sound?.stopLanding();
     sound?.update({ main: hull.lost ? 0 : ship.out.main, jets: hull.lost ? 0 : Math.max(ship.out.side, ship.out.turn * 0.6), cruise: ship.cruising && !hull.lost ? 1 : 0, jump: ship.jumping ? 1 : ship.charge * 0.8, pace: Math.min(1, Math.max(0, Math.log10(Math.max(1, ship.cruiseSpeed)) / 8)), inside: view.inside || view.mode === 'nose', alarm: (low || hull.skin > HULL_CAUTION) && !hull.lost, air: hull.lost ? 0 : Math.min(1, Math.sqrt((ship.air * (len(ship.wind) * 1000) ** 2) / 2 / 8000)) });
   }
   requestAnimationFrame(frame);
-  Object.assign(window, { sim: { get tour() { return tour; }, visit, launch, defend, assault, war, hero, input, get ground() { return ground; }, get siege() { return siege; }, get rescue() { return rescue; }, get site() { return site; }, home, goHome, play, raid, u, STARS, scan, log, moor, ship, view, hud, world, command, tick, board, sunward, over, along, spot, stand, star, place, views, at, pace, cruiseFloor, Cabin, get target() { return target; }, bare: (v: boolean) => { u.overlay = v ? null : view; }, run: (v: boolean) => { running = v; if (!v) u.setScale(1); }, zoom: (v: number) => { u.camera.fov = v; u.camera.updateProjectionMatrix(); } } });
+  Object.assign(window, { sim: { get tour() { return tour; }, visit, launch, defend, assault, breakOut, get blockade() { return blockade; }, war, hero, input, get ground() { return ground; }, get siege() { return siege; }, get rescue() { return rescue; }, get site() { return site; }, home, goHome, play, raid, u, STARS, scan, log, moor, ship, view, hud, world, command, tick, board, sunward, over, along, spot, stand, star, place, views, at, pace, cruiseFloor, Cabin, get target() { return target; }, bare: (v: boolean) => { u.overlay = v ? null : view; }, run: (v: boolean) => { running = v; if (!v) u.setScale(1); }, zoom: (v: number) => { u.camera.fov = v; u.camera.updateProjectionMatrix(); } } });
 }
 
 start().catch((e: Error) => { message.style.opacity = '1'; message.textContent = e.message; document.querySelector('#home-status')!.textContent = e.message; console.error(e); });

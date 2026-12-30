@@ -2,7 +2,9 @@ import { OPENS, SHUTS } from './portal';
 
 /** Everything here is in metres and in the ship's own axes: x right, y up, z back. The ship flies towards -z. */
 export interface Rock { x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number; shape: number; turn: number; rate: number; ax: number; ay: number; /** Will it hit if the ship stays put? */ threat: boolean; /** Shots it can still take. */ life: number }
-export interface Alien { x: number; y: number; z: number; age: number; seat: number; wait: number; leaving: boolean; roll: number; vx: number; vy: number; life: number; /** 1 just after being hit. */ hurt: number; /** Fights on until it is destroyed, in a battle. */ post?: boolean; /** How many times the usual size: the mothership. */ big?: number }
+export interface Alien { x: number; y: number; z: number; age: number; seat: number; wait: number; leaving: boolean; roll: number; vx: number; vy: number; life: number; /** 1 just after being hit. */ hurt: number; /** Fights on until it is destroyed, in a battle. */ post?: boolean; /** How many times the usual size: the mothership. */ big?: number; /** A small fast fighter, or a heavy ship with rows of guns. Otherwise a raider. */ kind?: 'dart' | 'gun'; /** A dart's dive: first it falls back, then it comes straight at the ship. */ dive?: 'back' | 'in'; /** Speed towards the ship, m/s. */ vz?: number; /** Seconds to the next dive. */ rest?: number }
+/** How many times the usual size it is. */
+export const girth = (a: Alien): number => a.big ?? (a.kind === 'gun' ? 2.2 : a.kind === 'dart' ? 0.6 : 1);
 /** A ship that flies along and fights at the player's side. */
 export interface Wing { x: number; y: number; z: number; vx: number; vy: number; roll: number; /** Its place beside the player. */ slot: readonly [number, number, number]; /** 1 to 0. */ life: number; wait: number; burst: number; aim: Alien | null; shot: { age: number; side: number; count: number }; /** Hit too hard: it breaks off for home. */ out: boolean; /** Gone from sight. */ away: boolean; age: number }
 /** A hole in space that raiders come out of. */
@@ -15,7 +17,7 @@ export interface Bit { x: number; y: number; z: number; vx: number; vy: number; 
 /** What a trip has brought so far. */
 export interface Tally { score: number; raiders: number; rocks: number; dodged: number }
 export const POINTS = { raider: 100, rock: 20, dodge: 5 };
-export type RaidEvent = 'shot' | 'raider down' | /** Brought down by a wingman. */ 'mate down' | /** A wingman is driven off. */ 'wing out' | 'rock down' | 'start' | 'rock' | 'bolt' | /** Something struck, but did no harm: too soon after the last hit, or with the drive off, when nobody can dodge. */ 'knock' | /** The same, of an alien shot. */ 'tap' | 'near' | 'aliens' | 'gone' | 'fire';
+export type RaidEvent = 'shot' | 'raider down' | /** Brought down by a wingman. */ 'mate down' | /** A wingman is driven off. */ 'wing out' | 'rock down' | 'start' | 'rock' | 'bolt' | /** Something struck, but did no harm: too soon after the last hit, or with the drive off, when nobody can dodge. */ 'knock' | /** The same, of an alien shot. */ 'tap' | 'near' | 'aliens' | 'gone' | 'fire' | /** A dart comes straight at the ship. */ 'dive';
 
 /** How far the ship can slide from the middle of its lane, and how it moves there. */
 export const LANE = { x: 30, y: 20 };
@@ -57,8 +59,14 @@ const BURST = 4, BURST_GAP = 0.2, STRAY = { x: 26, y: 12 };
 const WING_HARM = 0.16;
 /** The mothership: size, life in raiders, and how far off it stays. */
 export const MOTHER = { size: 7, life: 16, hold: 300 };
+/** Life of a heavy ship and of a dart, in raiders. */
+const HEAVY = 3, LIGHT = 0.5;
+/** A dart's dive: speed, how far it falls back first, how close it has to pass to hit, metres, and seconds between dives. */
+const DIVE = { speed: 165, from: -430, hits: 4.2, rest: [6, 10] } as const;
+/** Where the shots of a heavy ship's row pass the ship, metres aside. There is room between them. */
+const ROW = [-20, -10, 0, 10, 20];
 
-export interface Hold { /** On the way somewhere. */ travelling: boolean; /** Far enough from both ends for trouble. */ open: boolean; /** Fighting on the spot, in orbit. */ battle?: boolean }
+export interface Hold { /** On the way somewhere. */ travelling: boolean; /** Far enough from both ends for trouble. */ open: boolean; /** Fighting off waves, on the spot or on the way. */ battle?: boolean; /** A mission sends the raiders, so none come by chance. */ planned?: boolean }
 
 /** Asteroids and alien raiders met on the way. Knows nothing of pictures or sound. */
 export class Raid {
@@ -101,7 +109,7 @@ export class Raid {
       this.time += dt;
     }
     this.slide(dt, on && trouble ? steer : { x: 0, y: 0 }, on);
-    if (hold.travelling && hold.open && trouble && this.time > GRACE) this.spawn(dt);
+    if (hold.travelling && hold.open && trouble && this.time > GRACE) this.spawn(dt, !!hold.planned);
     this.gates = this.gates.filter((g) => { g.age += dt; if (g.shut < 0 && g.age > g.until) g.shut = 0; return g.shut < 0 || (g.shut += dt) < SHUTS; });
     this.flyRocks(dt); this.flyAliens(dt, hold.open && trouble && hold.travelling, battle); this.flyBolts(dt); this.flyWings(dt, trouble && on);
     this.guns(dt, fire && on && trouble); this.flyShots(dt);
@@ -118,10 +126,12 @@ export class Raid {
   /** Opens a portal that stays for as long as `n` raiders need, and says when the first can come. */
   private tear(n: number, gap: number, size: number, z = GATE.z): Gate { const g = { x: this.x + this.span(-60, 60), y: this.y + GATE.y, z, size, age: 0, shut: -1, until: OPENS + n * gap + 0.8 }; this.gates.push(g); return g; }
   /** A wave of a battle: raiders that stay until they are destroyed, with their mothership or without. */
-  send(n: number, mother = false): void {
+  send(n: number, mother = false, darts = 0, guns = 0): void {
     const life = LEVELS[this.level].raiderLife;
     const g = n ? this.tear(n, 0.5, 46) : null;
     if (g) for (let i = 0; i < n; i++) { const seat = i - (n - 1) / 2; this.aliens.push({ x: g.x, y: g.y, z: g.z, age: -OPENS - i * 0.5, seat, wait: 2.6 + i * 0.5, leaving: false, roll: 0, vx: 0, vy: 0, life, hurt: 0, post: true }); }
+    const more = darts + guns, h = more ? this.tear(more, 0.5, guns ? 90 : 46) : null;
+    if (h) for (let i = 0; i < more; i++) { const dart = i < darts, seat = dart ? i - (darts - 1) / 2 : i - darts - (guns - 1) / 2; this.aliens.push({ x: h.x, y: h.y, z: h.z, age: -OPENS - i * 0.5, seat, wait: 2.6 + i * 0.5, leaving: false, roll: 0, vx: 0, vy: 0, life: Math.ceil(life * (dart ? LIGHT : HEAVY)), hurt: 0, post: true, kind: dart ? 'dart' : 'gun', rest: dart ? 4 + i * 2.5 : undefined }); }
     if (mother) { const m = this.tear(4, 1, 190, -900); this.aliens.push({ x: m.x, y: m.y, z: m.z, age: -OPENS, seat: 0, wait: 4, leaving: false, roll: 0, vx: 0, vy: 0, life: life * MOTHER.life, hurt: 0, post: true, big: MOTHER.size }); }
   }
 
@@ -138,7 +148,7 @@ export class Raid {
     [this.x, this.vx, this.ax] = axis(this.x, this.vx, this.ax, s.x, LANE.x); [this.y, this.vy, this.ay] = axis(this.y, this.vy, this.ay, s.y, LANE.y);
   }
 
-  private spawn(dt: number): void {
+  private spawn(dt: number, planned: boolean): void {
     const hard = Math.min(1, this.time / 60), rules = LEVELS[this.level];
     if ((this.nextRock -= dt) <= 0) {
       this.nextRock = this.span(0.32, 0.75) * (1 - 0.35 * hard) * rules.gap;
@@ -147,7 +157,7 @@ export class Raid {
       const a = this.span(0, 2 * Math.PI), d = Math.sqrt(this.rnd()) * 150 + size + 6, tx = aimed ? this.x + this.span(-3, 3) : Math.cos(a) * d, ty = aimed ? this.y + this.span(-3, 3) : Math.sin(a) * d * 0.7, vx = this.span(-7, 7), vy = this.span(-5, 5);
       this.rocks.push({ x: tx - vx * t, y: ty - vy * t, z: -FAR, vx, vy, vz: speed, size, shape: Math.floor(this.rnd() * 4), turn: this.span(0, 6), rate: this.span(-0.9, 0.9), ax: this.span(-1, 1), ay: this.span(-1, 1), threat: false, life: Math.ceil(size / 1.6) });
     }
-    if ((this.nextAliens -= dt) <= 0 && !this.aliens.length) {
+    if (!planned && (this.nextAliens -= dt) <= 0 && !this.aliens.length) {
       this.nextAliens = ALIEN_GAP;
       const n = rules.raiders[hard > 0.6 ? 1 : 0];
       const g = this.tear(n, 0.6, 46); for (let i = 0; i < n; i++) this.aliens.push({ x: g.x, y: g.y, z: g.z, age: -OPENS - i * 0.6, seat: i - (n - 1) / 2, wait: 2.6 + i * 0.7, leaving: false, roll: 0, vx: 0, vy: 0, life: rules.raiderLife, hurt: 0 });
@@ -182,13 +192,13 @@ export class Raid {
     // Raiders come first, then rocks about to hit; of those, whatever is nearest to dead ahead.
     if (this.picked && !this.inReach(this.picked)) this.picked = null;
     this.lock = this.picked; let best = LEVELS[this.level].swing;
-    if (!this.lock) for (const a of this.aliens) if (a.age > 0 && a.z > -REACH) { const d = this.off(this.lead(a, 0)); if (d < best) { best = d; this.lock = a; } }
+    if (!this.lock) for (const a of this.aliens) if (a.age > 0 && a.z > -REACH) { const d = this.off(this.lead(a, a.vz ?? 0)); if (d < best) { best = d; this.lock = a; } }
     if (!this.lock) for (const k of this.rocks) if (k.z > -REACH && k.z < -20) { const d = this.off(this.lead(k, k.vz)) + (k.threat ? 0 : 0.06); if (d < best) { best = d; this.lock = k; } }
     this.heat = Math.max(0, this.heat - dt * GUN_COOL); if (this.heat < 0.3) this.hot = false;
     this.nextShot = Math.max(0, this.nextShot - dt);
     if (!fire || this.hot || this.nextShot > 0) return;
     this.nextShot = SHOT_GAP; this.left = !this.left; this.heat += GUN_HEAT + SHOT_GAP * GUN_COOL; if (this.heat >= 1) this.hot = true;
-    const side = this.left ? -1 : 1, x = this.x + side * this.gun[0], y = this.y + this.gun[1], z = this.gun[2], to = this.lock ? this.lead(this.lock, 'size' in this.lock ? this.lock.vz : 0) : { x: this.x, y: this.y, z: -260 }, t = (z - to.z) / SHOT_SPEED;
+    const side = this.left ? -1 : 1, x = this.x + side * this.gun[0], y = this.y + this.gun[1], z = this.gun[2], to = this.lock ? this.lead(this.lock, this.lock.vz ?? 0) : { x: this.x, y: this.y, z: -260 }, t = (z - to.z) / SHOT_SPEED;
     this.shots.push({ x, y, z, vx: (to.x - x) / t + this.span(-1.5, 1.5), vy: (to.y - y) / t + this.span(-1.5, 1.5), vz: -SHOT_SPEED, age: 0 }); this.events.push('shot'); this.shot = { age: 0, side, count: this.shot.count + 1 };
   }
 
@@ -201,9 +211,9 @@ export class Raid {
     this.shots = this.shots.filter((s) => {
       s.age += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
       for (const a of this.aliens) {
-        const b = a.big ?? 1, m = a.age > 0 ? meet(s, a, 0, 3 * b) : null; if (!m || (m[0] / 10 / b) ** 2 + (m[1] / 4 / b) ** 2 > 1) continue;
+        const b = girth(a), m = a.age > 0 ? meet(s, a, a.vz ?? 0, 3 * b) : null; if (!m || (m[0] / 10 / b) ** 2 + (m[1] / 4 / b) ** 2 > 1) continue;
         a.life--; a.hurt = 1; this.bursts.push({ x: s.x, y: s.y, z: a.z + 4 * b, vz: 0, age: 0, size: 1.6 * Math.sqrt(b) });
-        if (a.life <= 0) { this.explode(a); this.aliens.splice(this.aliens.indexOf(a), 1); if (s.mate) this.events.push('mate down'); else { this.tally.raiders++; this.tally.score += POINTS.raider * (a.big ? 5 : 1); this.events.push('raider down'); } if (!this.aliens.length) this.nextAliens = Math.min(this.nextAliens, 9); }
+        if (a.life <= 0) { this.explode(a); this.aliens.splice(this.aliens.indexOf(a), 1); if (s.mate) this.events.push('mate down'); else { this.tally.raiders++; this.tally.score += POINTS.raider * (a.big ? 5 : a.kind === 'gun' ? 2 : 1); this.events.push('raider down'); } if (!this.aliens.length) this.nextAliens = Math.min(this.nextAliens, 9); }
         return false;
       }
       for (const k of this.rocks) {
@@ -219,7 +229,7 @@ export class Raid {
   }
   /** A raider goes up: one great blast, then smaller ones as what is left of it burns. The wreck drops back towards the ship. */
   private explode(a: Alien): void {
-    const b = a.big ?? 1; this.smash(a.x, a.y, a.z, 25, 13 * b, 24, true);
+    const b = girth(a); this.smash(a.x, a.y, a.z, 25, 13 * b, 24, true);
     this.bursts.push({ x: a.x, y: a.y, z: a.z, vz: 25, age: 0, size: 42 * b, blast: true });
     for (let i = 1; i <= 5; i++) { const t = i * 2.4 + a.age, d = (4 + i * 1.8) * b; this.bursts.push({ x: a.x + Math.cos(t) * d, y: a.y + Math.sin(t) * d * 0.7, z: a.z + 2, vz: 25, age: -0.13 * i * Math.sqrt(b), size: (9 - i) * b, blast: b > 1 }); }
   }
@@ -274,14 +284,20 @@ export class Raid {
       a.age += dt; a.hurt = Math.max(0, a.hurt - dt * 6); if (a.age < 0) return true;
       if (!a.leaving && (a.post ? !battle : a.age > ALIEN_STAY || !stay)) a.leaving = true;
       if (a.leaving) { a.z -= (60 + (a.age) * 14) * dt; a.y += 70 * dt; a.x += Math.sign(a.seat || 1) * 50 * dt; a.roll += (Math.sign(a.seat || 1) * -0.7 - a.roll) * dt * 2; const gone = a.z < -1100; if (gone && this.aliens.length === 1) this.events.push('gone'); return !gone; }
+      if (a.dive) return this.plunge(a, dt);
+      if (a.kind === 'dart' && (a.rest! -= dt) <= 0 && !this.aliens.some((o) => o.dive)) { a.dive = 'back'; a.rest = this.span(DIVE.rest[0], DIVE.rest[1]); }
       // They hold ahead, weaving, and follow the ship loosely.
       // In a battle there are more of them, so they stand closer and in two rows, and leave the player to pick a side.
-      const near = a.post ? 0.3 : 0.7, row = a.post && Math.round(a.seat + 20) % 2 ? 15 : 0, wx = a.big ? Math.sin(a.age * 0.3) * 22 : this.x * near + a.seat * (a.post ? 23 : 34) + Math.sin(a.age * 1.1 + a.seat * 2) * (a.post ? 11 : 16), wy = a.big ? 34 : this.y * near + (a.post ? 3 : 9) + row + Math.sin(a.age * 1.7 + a.seat) * 8, k = 1 - Math.exp(-dt * (a.big ? 0.7 : 1.7)), ox = a.x, oy = a.y;
-      a.x += (wx - a.x) * k; a.y += (wy - a.y) * k; a.z += ((a.big ? -MOTHER.hold : -HOLD - Math.abs(a.seat) * 18) - a.z) * (1 - Math.exp(-dt * (a.big ? 0.7 : 1.5)));
+      const near = a.post ? 0.3 : 0.7, row = a.post && Math.round(a.seat + 20) % 2 ? 15 : 0, heavy = a.kind === 'gun', dart = a.kind === 'dart', wx = a.big ? Math.sin(a.age * 0.3) * 22 : heavy ? a.seat * 58 + Math.sin(a.age * 0.4) * 14 : dart ? this.x * 0.3 + a.seat * 26 + Math.sin(a.age * 1.9 + a.seat * 2) * 20 : this.x * near + a.seat * (a.post ? 23 : 34) + Math.sin(a.age * 1.1 + a.seat * 2) * (a.post ? 11 : 16), wy = a.big ? 34 : heavy ? 26 + Math.sin(a.age * 0.6) * 5 : dart ? this.y * 0.3 - 8 + Math.sin(a.age * 2.3 + a.seat) * 9 : this.y * near + (a.post ? 3 : 9) + row + Math.sin(a.age * 1.7 + a.seat) * 8, k = 1 - Math.exp(-dt * (a.big || heavy ? 0.7 : dart ? 2.6 : 1.7)), ox = a.x, oy = a.y;
+      a.x += (wx - a.x) * k; a.y += (wy - a.y) * k; a.z += ((a.big ? -MOTHER.hold : heavy ? -230 : -HOLD - Math.abs(a.seat) * 18) - a.z) * (1 - Math.exp(-dt * (a.big ? 0.7 : 1.5)));
       a.vx = (a.x - ox) / Math.max(dt, 1e-6); a.vy = (a.y - oy) / Math.max(dt, 1e-6);
       a.roll += (Math.max(-0.8, Math.min(0.8, -(a.x - ox) / dt * 0.02)) - a.roll) * (1 - Math.exp(-dt * 4));
       if ((a.wait -= dt) <= 0) {
         a.wait = this.span(1.1, 1.9) * LEVELS[this.level].wait * (a.post ? HASTE : 1);
+        if (heavy) { // a row across or down, with gaps to slip through
+          const t = -a.z / BOLT_SPEED, down = this.rnd() < 0.4; a.wait *= 1.9;
+          for (const o of ROW) this.bolts.push({ x: a.x, y: a.y, z: a.z, vx: (this.x + (down ? 0 : o) - a.x) / t, vy: (this.y + (down ? o * 0.8 : 0) - a.y) / t, vz: BOLT_SPEED }); this.events.push('fire'); return true;
+        }
         const mates = this.wings.filter((w) => !w.out), many = a.big ? 3 : 1;
         for (let i = 1; i < many; i++) { const t = -a.z / BOLT_SPEED, off = i === 1 ? -9 : 9; this.bolts.push({ x: a.x + off * 3, y: a.y - 4, z: a.z, vx: (this.x + off - a.x - off * 3) / t, vy: (this.y - a.y + 4) / t, vz: BOLT_SPEED }); }
         if (mates.length && this.rnd() < 0.5) { const w = mates[Math.floor(this.rnd() * mates.length)], t = (w.z - a.z) / BOLT_SPEED; this.bolts.push({ x: a.x, y: a.y, z: a.z, vx: (w.x - a.x) / t, vy: (w.y - a.y) / t, vz: BOLT_SPEED, at: w }); this.events.push('fire'); return true; }
@@ -291,6 +307,18 @@ export class Raid {
       }
       return true;
     });
+  }
+
+  /** A dart's dive. It aims once, at where the ship is then, so moving aside is enough; or it can be shot on the way in. */
+  private plunge(a: Alien, dt: number): boolean {
+    if (a.dive === 'back') {
+      a.z -= 260 * dt; a.vx = a.vy = 0; a.vz = -260; a.roll *= 1 - Math.min(1, dt * 4); if (a.z > DIVE.from) return true;
+      const t = -a.z / DIVE.speed; a.dive = 'in'; a.vz = DIVE.speed; a.vx = (this.x - a.x) / t; a.vy = (this.y - a.y) / t; this.events.push('dive'); return true;
+    }
+    const before = a.z; a.x += a.vx * dt; a.y += a.vy * dt; a.z += a.vz! * dt; a.roll += dt * 5;
+    if (before < 0 && a.z >= 0) { const d = this.miss({ ...a, vz: a.vz! }) - DIVE.hits; if (d < 0) { this.hit('rock'); this.explode({ ...a, z: -9 }); return false; } if (d < 12) { this.dodge(); this.events.push('near'); } }
+    if (a.z < 50) return true;
+    a.dive = undefined; a.vz = a.vx = a.vy = a.roll = 0; a.z = -700; a.y = this.y + 60; return true; // round again, and back in front
   }
 
   private flyBolts(dt: number): void {
