@@ -2,13 +2,15 @@ import { AdditiveBlending, BufferAttribute, BufferGeometry, CatmullRomCurve3, Co
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fullScreen } from '../render/screen';
 import { random } from '../ship/material';
+import { portal, width } from './portal';
 import { FAR, type Raid } from './raid';
+import { type Saucer, SKIN } from './saucer';
 
 const NOISE = /* glsl */ `
   float dice(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
   float lump(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec2 e = vec2(0.0, 1.0);
     return mix(mix(mix(dice(i), dice(i + e.yxx), f.x), mix(dice(i + e.xyx), dice(i + e.yyx), f.x), f.y), mix(mix(dice(i + e.xxy), dice(i + e.yxy), f.x), mix(dice(i + e.xyy), dice(i + e.yyy), f.x), f.y), f.z); }`;
-const MAX_ROCKS = 60, STREAKS = 700;
+const MAX_ROCKS = 60, STREAKS = 700, MAX_ALIENS = 10, MAX_SHOTS = 96, MAX_ORBS = 160;
 
 /** A tumbling lump of rock: a few big dents, craters of all sizes, and broken edges. */
 function boulder(seed: number): BufferGeometry {
@@ -26,12 +28,12 @@ function boulder(seed: number): BufferGeometry {
   g.computeVertexNormals(); return g;
 }
 
-const paint = (g: BufferGeometry, colour: number, glow: number): BufferGeometry => {
+export const paint = (g: BufferGeometry, colour: number, glow: number): BufferGeometry => {
   const n = g.attributes.position.count, c = new Color(colour), a = new Float32Array(n * 4); for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b, glow], i * 4);
   g.deleteAttribute('uv'); return (g.index ? g.toNonIndexed() : g).setAttribute('aPaint', new BufferAttribute(a.length === (g.index ? g.index.count : n) * 4 ? a : new Float32Array((g.index ? g.index.count : n) * 4).map((_, i) => [c.r, c.g, c.b, glow][i % 4]), 4));
 };
-/** The raiders' craft: a dark shell with two arms reaching forward past a slit of light. Faces +z, towards the player. */
-function raider(): BufferGeometry {
+/** The raiders' craft when the model is missing: a dark shell with two arms reaching forward past a slit of light. Faces +z, towards the player. */
+export function raider(): BufferGeometry {
   const at = (g: BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => g.applyMatrix4(new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), ry).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), rx)).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), rz)), new Vector3(sx, sy, sz)));
   // A horn: a tapering, flattened tube along a curve.
   const horn = (pts: [number, number, number][], thick: number[], flat: number) => {
@@ -69,7 +71,8 @@ export class RaidView {
   private readonly world = new Group();
   private readonly u = { uSun: { value: new Vector3(0, 1, 0) }, uTime: { value: 0 }, uFlow: { value: 0 }, uPower: { value: 0 }, uFlash: { value: 0 }, uShift: { value: new Vector3() }, uTurn: { value: new Matrix4() }, uProj: { value: [1, 1] } };
   private readonly rocks: InstancedMesh[];
-  private readonly aliens: InstancedMesh;
+  private readonly aliens: InstancedMesh; private saucers = false;
+  private readonly gates: InstancedMesh;
   private readonly bolts: Mesh<InstancedBufferGeometry, ShaderMaterial>;
   private readonly rings: InstancedMesh;
   private readonly orbs: InstancedMesh;
@@ -90,7 +93,8 @@ export class RaidView {
     this.rocks = [11, 23, 37, 51].map((s) => new InstancedMesh(boulder(s), stone, MAX_ROCKS * 2));
     const shell = new ShaderMaterial({ side: 2, uniforms: u, vertexShader: `attribute vec4 aPaint; varying vec4 vPaint; varying vec3 vN, vP; varying float vFar; void main() { vPaint = aPaint; ${FACE} }`,
       fragmentShader: `${LIT} varying vec4 vPaint; uniform float uTime; void main() { vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n; vec3 v = normalize(-vP); float shine = pow(max(dot(n, normalize(uSun + v)), 0.0), 40.0); gl_FragColor = vec4(vPaint.a > 0.5 ? vPaint.rgb * vPaint.a * (0.85 + 0.15 * sin(uTime * 9.0)) : lit(vPaint.rgb * 1.6, n) + shine * 0.7, 1.0); }` });
-    this.aliens = new InstancedMesh(raider(), shell, 4);
+    this.aliens = new InstancedMesh(raider(), shell, MAX_ALIENS);
+    this.gates = new InstancedMesh(new PlaneGeometry(2, 2), portal(u.uTime), 4); this.gates.renderOrder = 1;
     const ring = new ShaderMaterial({ uniforms: u, transparent: true, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 vUv; varying float vKind; void main() { vKind = instanceMatrix[0].w; vUv = uv * 2.0 - 1.0; vec4 c = modelViewMatrix * vec4(instanceMatrix[3].xyz, 1.0); c.xy += position.xy * length(instanceMatrix[0].xyz); gl_Position = projectionMatrix * c; }',
       fragmentShader: 'varying vec2 vUv; varying float vKind; void main() { vec2 a = abs(vUv); float e = max(a.x, a.y), w = fwidth(e) * 3.0; float line = smoothstep(1.0, 1.0 - w * 0.5, e) * smoothstep(1.0 - w * 1.6, 1.0 - w, e) * step(0.62, min(a.x, a.y)); if (vKind > 1.5) line = max(step(a.x, 0.09) * step(0.45, a.y), step(a.y, 0.09) * step(0.45, a.x)); gl_FragColor = vec4((vKind > 0.5 ? vec3(0.95, 0.88, 0.70) : vec3(1.0, 0.13, 0.04)) * line, line); }' });
     this.rings = new InstancedMesh(new PlaneGeometry(2, 2), ring, MAX_ROCKS + 8); this.rings.renderOrder = 5;
@@ -115,7 +119,7 @@ export class RaidView {
           // A burst: white at first, then an uneven ball that thins and reddens from the middle.
           float t = vKind, n = lump(vec3(vUv * 3.5, t * 3.0)) * 0.6 + lump(vec3(vUv * 9.0, t * 5.0 + 4.0)) * 0.4, ball = clamp(1.15 - d - n * 0.7, 0.0, 1.0) * (1.0 - smoothstep(0.35, 1.0, t)), core = pow(1.0 - d, 3.0) * exp(-t * 9.0);
           gl_FragColor = vec4(mix(vec3(1.0, 0.55, 0.18), vec3(0.75, 0.13, 0.03), smoothstep(0.05, 0.6, t + n * 0.2)) * ball * ball * 7.0 * exp(-t * 2.0) + vec3(1.0, 0.9, 0.75) * core * 6.0, 1.0);
-        }` }), 100);
+        }` }), MAX_ORBS);
 
     // Bits of dust, drawn out by speed, and the raiders' shots: long soft lines that always show their broad side.
     const line = (n: number, data: Float32Array, body: string, frag: string, more = '') => {
@@ -131,7 +135,7 @@ export class RaidView {
         vec2 c = aAt.xy + uShift.xy; float r = length(c); if (r < 6.0) c *= 6.0 / max(r, 0.1);
         head = vec3(c, z); tail = vec3(c, z - l - 0.01); width = 0.045; vLight = uPower * (0.25 + 0.75 * aAt.w) * smoothstep(-860.0, -520.0, z) * (1.0 - smoothstep(0.0, 40.0, z));`,
       'varying vec2 vUv; varying float vLight; void main() { gl_FragColor = vec4(vec3(0.78, 0.86, 1.0) * vLight * 1.5 * (1.0 - vUv.x * vUv.x) * (1.0 - vUv.y), 1.0); }');
-    this.bolts = line(0, new Float32Array(48 * 4), 'head = aAt.xyz; tail = aAt.xyz - vec3(0.0, 0.0, 13.0); width = 0.8; vLight = 1.0;',
+    this.bolts = line(0, new Float32Array(MAX_SHOTS * 4), 'head = aAt.xyz; tail = aAt.xyz - vec3(0.0, 0.0, 13.0); width = 0.8; vLight = 1.0;',
       'varying vec2 vUv; void main() { float r = abs(vUv.x), e = smoothstep(0.0, 0.12, vUv.y) * (1.0 - vUv.y); gl_FragColor = vec4((vec3(1.0, 0.24, 0.05) * 1.6 * pow(1.0 - r, 2.0) + vec3(1.0, 0.8, 0.55) * 3.0 * (1.0 - smoothstep(0.05, 0.3, r))) * e * 1.6, 1.0); }');
 
     // The glow of the drive: light gathers ahead and thin veils stream past.
@@ -148,21 +152,28 @@ export class RaidView {
         }` }));
     glow.renderOrder = -10;
     // Glowing rounds: a white-hot point with a thin wake along its true path, never reaching back past the gun, that cools from yellow to red. No two are quite alike.
-    this.shots = line(0, new Float32Array(48 * 4), `float own = fract(aGo.x * 7.13 + aGo.y * 3.71), far = max(0.0, -aAt.z), l = min(length(aGo) * min(aAt.w, 0.045 + 0.02 * own), 5.0 + far * 0.3);
+    this.shots = line(0, new Float32Array(MAX_SHOTS * 4), `float own = fract(aGo.x * 7.13 + aGo.y * 3.71), far = max(0.0, -aAt.z), l = min(length(aGo) * min(aAt.w, 0.045 + 0.02 * own), 5.0 + far * 0.3);
         head = aAt.xyz; tail = aAt.xyz - normalize(aGo) * (l + 0.05); width = 0.13 + 0.0034 * far; /* far shots stay wide enough to follow */ vLight = (0.75 + 0.5 * own) * (1.0 - smoothstep(0.7, 1.9, aAt.w)); vAge = aAt.w;`,
       `varying vec2 vUv; varying float vLight, vAge; void main() {
         float t = vUv.y, slim = mix(1.0, 0.25, t), r = abs(vUv.x) / slim, nose = smoothstep(0.0, 0.05, t), fade = pow(1.0 - t, 1.8);
         float core = exp(-r * r * 26.0), halo = exp(-r * r * 4.5) * (1.0 - smoothstep(0.75, 1.0, abs(vUv.x))), hot = 1.0 - smoothstep(0.0, 0.9, vAge + t * 0.5);
         vec3 glow = mix(vec3(1.0, 0.20, 0.03), vec3(1.0, 0.55, 0.16), hot), heart = mix(vec3(1.0, 0.62, 0.25), vec3(1.0, 0.96, 0.86), hot);
         gl_FragColor = vec4((glow * halo * 1.1 + heart * core * 5.0) * nose * fade * vLight, 1.0); }`, 'attribute vec3 aGo; varying float vAge;');
-    this.shots.geometry.setAttribute('aGo', new InstancedBufferAttribute(new Float32Array(48 * 3), 3).setUsage(DynamicDrawUsage));
-    this.world.add(this.shots, ...this.rocks, this.aliens, this.rings, this.orbs, streaks, this.bolts); this.scene.add(glow, this.world);
-    for (const m of [...this.rocks, this.aliens, this.rings, this.orbs]) { m.frustumCulled = false; m.instanceMatrix.setUsage(DynamicDrawUsage); m.count = 0; }
+    this.shots.geometry.setAttribute('aGo', new InstancedBufferAttribute(new Float32Array(MAX_SHOTS * 3), 3).setUsage(DynamicDrawUsage));
+    this.world.add(this.gates, this.shots, ...this.rocks, this.aliens, this.rings, this.orbs, streaks, this.bolts); this.scene.add(glow, this.world);
+    for (const m of [...this.rocks, this.aliens, this.gates, this.rings, this.orbs]) { m.frustumCulled = false; m.instanceMatrix.setUsage(DynamicDrawUsage); m.count = 0; }
+  }
+
+  /** Raiders fly this craft from now on. */
+  wear(s: Saucer): void {
+    this.aliens.geometry.dispose(); (this.aliens.material as ShaderMaterial).dispose(); this.aliens.geometry = s.shape; this.saucers = true; this.fresh = true;
+    this.aliens.material = new ShaderMaterial({ uniforms: { ...this.u, uSkin: { value: s.skin } }, vertexShader: `varying vec2 vSkin; varying vec3 vN, vP; varying float vFar; void main() { vSkin = uv; ${FACE} }`,
+      fragmentShader: `${SKIN}${LIT} uniform float uTime; void main() { vec3 n = normalize(vN), v = normalize(-vP), c = texture2D(uSkin, vSkin).rgb; float glow = glowing(c), shine = pow(max(dot(n, normalize(uSun + v)), 0.0), 40.0); gl_FragColor = vec4(mix(lit(c * 0.8, n) + shine * 0.25, c * 1.25 * (0.85 + 0.15 * sin(uTime * 9.0)), glow), 1.0); }` });
   }
 
   update(r: Raid, cam: PerspectiveCamera, lean: Quaternion | null, sun: Vector3, time: number): void {
     const u = this.u, m = new Matrix4(), q = new Quaternion(), p = new Vector3(), s = new Vector3(), back = lean ? lean.clone().invert() : new Quaternion();
-    this.visible = r.power > 0.002 || r.flash > 0 || r.rocks.length > 0 || this.fresh; this.fresh = false; if (!this.visible) return;
+    this.visible = r.power > 0.002 || r.flash > 0 || r.rocks.length + r.aliens.length + r.shots.length + r.bursts.length + r.gates.length > 0 || this.fresh; this.fresh = false; if (!this.visible) return;
     this.world.quaternion.copy(back);
     const eye = cam.quaternion.clone().premultiply(back.clone().invert()); // the camera as seen from the untilted world
     u.uTurn.value.makeRotationFromQuaternion(eye); u.uProj.value = [cam.projectionMatrix.elements[0], cam.projectionMatrix.elements[5]];
@@ -176,14 +187,17 @@ export class RaidView {
     for (const o of r.bits) { if (n[o.shape] >= MAX_ROCKS * 2) continue; p.set(o.x - r.x, o.y - r.y, o.z); q.setFromAxisAngle(s.set(1, 0.4, 0.2).normalize(), o.turn); const w = o.size * Math.min(1, (2 - o.age) * 2); /* wreckage burns away before it gets here */ m.compose(p, q, o.wreck ? s.set(w * 1.1, w * 0.3, w * 0.6) : s.setScalar(o.size)); if (o.wreck) m.elements[3] = Math.max(0.01, 1 - o.age / 1.8); this.rocks[o.shape].setMatrixAt(n[o.shape]++, m); }
     const mark = (x: number, y: number, z: number, size: number, kind: number) => { m.compose(p.set(x - r.x, y - r.y, z), q.identity(), s.setScalar(size)); m.elements[3] = kind; this.rings.setMatrixAt(k++, m); };
     // The gunsight: a cross dead ahead, and corners on whatever the guns have picked.
-    if (r.power > 0.5 && r.armed) { mark(r.x, r.y, -115, 2.6, 2); if (r.lock) mark(r.lock.x, r.lock.y, r.lock.z, 'size' in r.lock ? r.lock.size * 1.75 : 11, 1); }
+    if ((r.power > 0.5 || r.aliens.some((o) => o.post)) && r.armed) { mark(r.x, r.y, -115, 2.6, 2); if (r.lock) mark(r.lock.x, r.lock.y, r.lock.z, 'size' in r.lock ? r.lock.size * 1.75 : 11 * (r.lock.big ?? 1), 1); }
     this.rocks.forEach((x, i) => { x.count = n[i]; x.instanceMatrix.needsUpdate = true; }); this.rings.count = k; this.rings.instanceMatrix.needsUpdate = true;
-    let a = 0; for (const o of r.aliens) if (o.age > 0 && a < 4) { q.setFromAxisAngle(s.set(0, 0, 1), o.roll); if (o.leaving) q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.min(Math.PI, (o.age - 12) * 1.6))); this.aliens.setMatrixAt(a++, m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q, s.setScalar(1))); }
+    r.gates.slice(0, 4).forEach((g, i) => { p.set(g.x - r.x, g.y - r.y, g.z); m.lookAt(s.set(0, 0, 0), p, new Vector3(0, 1, 0)); q.setFromRotationMatrix(m); m.compose(p, q, s.setScalar(g.size)); m.elements[3] = width(g.age, g.shut); m.elements[7] = Math.abs(g.x * 0.013) % 1; m.elements[11] = 0; this.gates.setMatrixAt(i, m); }); this.gates.count = Math.min(4, r.gates.length); this.gates.instanceMatrix.needsUpdate = true;
+    // A saucer turns about itself, tipped to show its dome.
+    const tip = new Quaternion().setFromAxisAngle(s.set(1, 0, 0), 0.32), whirl = new Quaternion();
+    let a = 0; for (const o of r.aliens) if (o.age > 0 && a < MAX_ALIENS) { q.setFromAxisAngle(s.set(0, 0, 1), o.roll); if (o.leaving) q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.min(Math.PI, (o.age - 12) * 1.6))); if (this.saucers) q.multiply(tip).multiply(whirl.setFromAxisAngle(s.set(0, 1, 0), time * (o.big ? 0.25 : 0.9) + o.seat)); this.aliens.setMatrixAt(a++, m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q, s.setScalar(o.big ?? 1))); }
     this.aliens.count = a; this.aliens.instanceMatrix.needsUpdate = true;
-    const b = this.bolts.geometry, at = b.attributes.aAt as InstancedBufferAttribute, c = Math.min(48, r.bolts.length); for (let i = 0; i < c; i++) at.setXYZW(i, r.bolts[i].x - r.x, r.bolts[i].y - r.y, r.bolts[i].z, 0);
+    const b = this.bolts.geometry, at = b.attributes.aAt as InstancedBufferAttribute, c = Math.min(MAX_SHOTS, r.bolts.length); for (let i = 0; i < c; i++) at.setXYZW(i, r.bolts[i].x - r.x, r.bolts[i].y - r.y, r.bolts[i].z, 0);
     for (let i = 0; i < c; i++) this.orbs.setMatrixAt(i, m.compose(p.set(r.bolts[i].x - r.x, r.bolts[i].y - r.y, r.bolts[i].z), q.identity(), s.setScalar(1.9)));
-    let e = c; for (const o of r.bursts) { if (e >= 100) break; if (o.age < 0) continue; if (o.blast) { m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q.identity(), s.setScalar(o.size)); m.elements[3] = 2 + o.age; m.elements[7] = (Math.abs(o.x * 7.3 + o.y * 3.1) % 6) + 0.1; this.orbs.setMatrixAt(e++, m); continue; } m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q.identity(), s.setScalar(o.size * (0.55 + 0.6 * Math.sqrt(o.age)))); m.elements[3] = Math.max(0.001, o.age); this.orbs.setMatrixAt(e++, m); }
-    const h = this.shots.geometry, sh = h.attributes.aAt as InstancedBufferAttribute, w = Math.min(48, r.shots.length); for (let i = 0; i < w; i++) { const o = r.shots[i]; sh.setXYZW(i, o.x - r.x, o.y - r.y, o.z, o.age); (h.attributes.aGo as InstancedBufferAttribute).setXYZ(i, o.vx, o.vy, o.vz); }
+    let e = c; for (const o of r.bursts) { if (e >= MAX_ORBS) break; if (o.age < 0) continue; if (o.blast) { m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q.identity(), s.setScalar(o.size)); m.elements[3] = 2 + o.age; m.elements[7] = (Math.abs(o.x * 7.3 + o.y * 3.1) % 6) + 0.1; this.orbs.setMatrixAt(e++, m); continue; } m.compose(p.set(o.x - r.x, o.y - r.y, o.z), q.identity(), s.setScalar(o.size * (0.55 + 0.6 * Math.sqrt(o.age)))); m.elements[3] = Math.max(0.001, o.age); this.orbs.setMatrixAt(e++, m); }
+    const h = this.shots.geometry, sh = h.attributes.aAt as InstancedBufferAttribute, w = Math.min(MAX_SHOTS, r.shots.length); for (let i = 0; i < w; i++) { const o = r.shots[i]; sh.setXYZW(i, o.x - r.x, o.y - r.y, o.z, o.age); (h.attributes.aGo as InstancedBufferAttribute).setXYZ(i, o.vx, o.vy, o.vz); }
     h.instanceCount = w; sh.needsUpdate = h.attributes.aGo.needsUpdate = true;
     this.orbs.count = e; this.orbs.instanceMatrix.needsUpdate = true;
     b.instanceCount = c; at.needsUpdate = true;

@@ -3,12 +3,12 @@ import { angle, cross, dot, len, sub, unit } from '../math/vec';
 import { bottomless } from '../sim/hull';
 import { arrivalHeight, cruiseFloor, JUMP_MIN, LANDABLE, landReach, type Ship, type World } from '../sim/ship';
 import type { Command } from '../ship/input';
-import { distanceText, speedText } from '../text';
+import { distanceText, named, speedText } from '../text';
 
 export interface Choice { key: string; text: string; command: Command }
 /** Buttons worth offering now: the few things that move the trip along. */
 export function choices(ship: Ship, w: World, target: string): Choice[] {
-  const t = body(target), name = t.id === 'moon' || t.id === 'sun' ? `the ${t.name}` : t.name, list: Choice = { key: 'Tab', text: 'Choose where', command: 'list' };
+  const t = body(target), name = named(t), list: Choice = { key: 'Tab', text: 'Choose where', command: 'list' };
   if (ship.jumping || ship.charge > 0 || ship.hull.lost) return [];
   if (ship.landed) return [{ key: 'N', text: ship.floating ? 'Climb to orbit' : 'Take off', command: 'land' }, list];
   if (ship.grounding) return [{ key: 'N', text: ship.pilot!.stage === 'climb' ? 'Stop climbing' : bottomless(ship.nearest.body) ? 'Stop going down' : 'Stop landing', command: 'land' }];
@@ -20,7 +20,7 @@ export function choices(ship: Ship, w: World, target: string): Choice[] {
   return [{ key: 'C', text: `Cruise to ${name}`, command: 'cruise' }, { key: 'G', text: 'Autopilot', command: 'auto' }, ...land, list];
 }
 
-const called = (b: BodyData): string => (b.id === 'moon' || b.id === 'sun' ? `the ${b.name}` : b.name);
+const called = (b: BodyData): string => named(b);
 /** How a landing or take-off is going. */
 function groundText(ship: Ship, w: World): string {
   const p = ship.pilot!, height = distanceText(ship.nearest.height), r = ship.fromHome(w), v = sub(ship.velocity, cross(w.spin(ship.home), r)), up = unit(r), sinks = -dot(v, up);
@@ -36,7 +36,7 @@ export function nextStep(ship: Ship, w: World, target: string): string | null {
   if (ship.landed) return ship.landed === target ? null : 'Press N to take off first';
   if (ship.grounding) return groundText(ship, w);
   if (ship.pilot || ship.jumping || ship.hull.lost) return null;
-  const t = body(target), name = t.id === 'moon' || t.id === 'sun' ? `the ${t.name}` : t.name, to = w.to(target, ship.position), left = len(to) - w.radius(t), near = ship.home === target && left < arrivalHeight(t) * 1.5;
+  const t = body(target), name = named(t), to = w.to(target, ship.position), left = len(to) - w.radius(t), near = ship.home === target && left < arrivalHeight(t) * 1.5;
   if (ship.liningUp) return `Turning to ${name}. Cruise starts by itself`;
   if (near) return ship.cruising ? `You are there. Press C to go into orbit round ${name}` : null;
   const b = ship.nearest.body, floor = cruiseFloor(b);

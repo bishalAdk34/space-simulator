@@ -9,3 +9,5 @@ public/data
 public/ships/sparrow.glb
 # The same goes for these recordings, by Epic Stock Media, SoundReality, Floraphonic, JCI21 and LordSonny.
 public/sounds/*.mp3
+# Copyright Software-Service John GmbH. Left out until its licence is known to allow handing out the file.
+public/crew/beast.glb

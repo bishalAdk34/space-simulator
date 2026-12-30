@@ -28,6 +28,18 @@ const FACTS: Record<string, readonly Fact[]> = {
   siriusb: [['Smaller', 'than Earth, yet heavier than the Sun.'], ['126 million years', 'ago or so, a star died here. This is the core it left.']],
   betelgeuse: [['416 days', 'or so for this star to swell and shrink once.'], ['16.5 to 19', 'times the mass of the Sun.']],
   alcyone: [['Seven Sisters', 'is the cluster around you. This is its brightest star.'], ['Spinning', 'so fast that it has thrown a disc of gas around itself.']],
+  s2: [['7,600 km/s', 'and more, as it swings past the black hole. No other star has taught us as much about gravity.'], ['16 years', 'for one trip round four million Suns that nobody can see.']],
+  bh1star: [['185.6 days', 'for one trip round something dark. The wobble gave the black hole away.']],
+  gaiabh1: [['1,560 light years', 'from home: the nearest black hole known when it was found.'], ['Torn apart', 'is how a ship ends that goes closer. The small ones are the dangerous ones.']],
+  sgra: [['4.3 million', 'Suns, crushed into the middle of our galaxy.'], ['2.6 times', 'as wide as the horizon: so large is the shadow. Light that passes too close is caught.']],
+  m87hole: [['First', 'black hole ever pictured, in 2019. All the planets’ paths would fit inside.'], ['Gentle', 'is the tide here. You could cross the horizon and feel nothing.']],
+  milkyway: [['230 million years', 'for the Sun to go round once. You are the first to see this view.'], ['100 to 400 billion', 'stars. One of them is the Sun.']],
+  lmc: [['1987', 'is when a star blew up here, the nearest supernova in almost 400 years.']],
+  andromeda: [['2.48 million years', 'is how long its light travels to Earth.'], ['110 km/s', 'is how fast it is coming towards us.']],
+  triangulum: [['1,500 light years', 'is the width of one cloud here where stars are born.']],
+  whirlpool: [['1845', 'is when Lord Rosse saw the first spiral in the sky. It was this one.']],
+  sombrero: [['800 billion', 'Suns, most of them old, in a ball round a thin disc.']],
+  m87: [['Several trillion', 'stars, in the middle of a whole cluster of galaxies.'], ['15,000', 'balls of stars swarm round it. The Milky Way has about 150.']],
 };
 export const facts = (id: string): readonly Fact[] => FACTS[id] ?? [];
 

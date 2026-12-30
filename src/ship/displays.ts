@@ -1,4 +1,5 @@
 import { BODIES, body } from '../data/bodies';
+import { FAR } from '../data/deep';
 import { STARS } from '../data/destinations';
 import { angle, cross, dot, len, mul, sub, unit, type V3 } from '../math/vec';
 import { orbitOf } from '../sim/orbit';
@@ -97,6 +98,6 @@ export function lamps(k: Ctx, on: Set<Lamp>, side: 0 | 1): void {
 }
 
 /** Everywhere the ship can go. */
-export const TARGETS = [...BODIES, ...STARS];
+export const TARGETS = [...BODIES, ...STARS, ...FAR];
 export const nextTarget = (id: string, step: number): string => { const i = TARGETS.findIndex((b) => b.id === id); return TARGETS[(i + step + TARGETS.length) % TARGETS.length].id; };
 export type { V3 };

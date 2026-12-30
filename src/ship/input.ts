@@ -1,8 +1,8 @@
 import type { V3 } from '../math/vec';
 
 /** What a key or pad button asks for once, as opposed to a control that is held. */
-export type Command = 'assist' | 'cruise' | 'auto' | 'target-' | 'target+' | 'time-' | 'time+' | 'light' | 'sound' | 'view' | 'view-' | 'pick' | 'jump' | 'land' | 'scan' | 'log' | 'settings' | 'back' | 'list' | 'help' | 'credits' | 'close';
-const KEYS: Record<string, Command> = { KeyZ: 'assist', KeyC: 'cruise', KeyJ: 'jump', KeyN: 'land', KeyX: 'scan', KeyO: 'log', KeyP: 'settings', KeyG: 'auto', BracketLeft: 'target-', BracketRight: 'target+', Comma: 'time-', Period: 'time+', KeyL: 'light', KeyM: 'sound', KeyV: 'view', KeyT: 'pick', Tab: 'list', KeyH: 'help', KeyK: 'credits', Escape: 'close' };
+export type Command = 'assist' | 'cruise' | 'auto' | 'target-' | 'target+' | 'time-' | 'time+' | 'light' | 'sound' | 'view' | 'view-' | 'pick' | 'jump' | 'boost' | 'land' | 'door' | 'scan' | 'call' | 'explore' | 'log' | 'settings' | 'back' | 'list' | 'help' | 'credits' | 'close';
+const KEYS: Record<string, Command> = { KeyZ: 'assist', KeyC: 'cruise', KeyJ: 'jump', KeyB: 'boost', KeyN: 'land', KeyE: 'door', KeyX: 'scan', KeyY: 'call', KeyI: 'explore', KeyO: 'log', KeyP: 'settings', KeyG: 'auto', BracketLeft: 'target-', BracketRight: 'target+', Comma: 'time-', Period: 'time+', KeyL: 'light', KeyM: 'sound', KeyV: 'view', KeyT: 'pick', Tab: 'list', KeyH: 'help', KeyK: 'credits', Escape: 'close' };
 // Standard pad layout: https://w3c.github.io/gamepad/#remapping
 const PAD: Record<number, Command> = { 0: 'auto', 1: 'back', 2: 'cruise', 3: 'assist', 8: 'view', 9: 'help', 10: 'light', 11: 'pick', 14: 'target-', 15: 'target+' };
 
@@ -16,9 +16,16 @@ export class Input {
   private lookX = 0;
   private lookY = 0;
   looking = false;
+  /** Looking round with the right button rather than the left. */ leaning = false;
+  /** On foot the mouse turns the head and its button shoots. */ onFoot = false;
+  private trigger_ = false;
   private trigger = false;
   /** Guns: the space bar, the mouse button that steers, or the right bumper. */
-  get fire(): boolean { return this.trigger || !!this.steer || this.held.has('Space'); }
+  get fire(): boolean { return this.trigger || this.trigger_ || !!this.steer || this.held.has(this.onFoot ? 'KeyF' : 'Space'); }
+  private sighting = false;
+  /** On foot: looking through the scope. */ get scope(): boolean { return this.sighting || this.held.has('KeyQ'); }
+  get running(): boolean { return this.held.has('ShiftLeft') || this.held.has('ShiftRight'); }
+  get jumping(): boolean { return this.held.has('Space') || this.held.has('KeyR'); }
   /** Seconds since anything was touched. */
   idle = 0;
   private leverMove = 0;
@@ -37,18 +44,22 @@ export class Input {
       this.held.add(e.code);
     });
     addEventListener('keyup', (e) => this.held.delete(e.code));
-    addEventListener('blur', () => { this.held.clear(); this.steer = null; this.looking = false; });
+    addEventListener('blur', () => { this.held.clear(); this.steer = null; this.trigger_ = this.sighting = false; this.looking = false; });
+    // Mouse events rather than pointer events: a second button pressed while the first is down sends no pointerdown.
+    target.addEventListener('mousedown', (e) => { if (!this.onFoot) return; if (e.button === 0) this.trigger_ = true; if (e.button === 2) this.sighting = true; });
+    addEventListener('mouseup', (e) => { if (e.button === 0) this.trigger_ = false; if (e.button === 2) this.sighting = false; });
     target.addEventListener('contextmenu', (e) => e.preventDefault());
     target.addEventListener('pointerdown', (e) => {
       this.idle = 0;
+      if (this.onFoot) { if (!document.pointerLockElement) void Promise.resolve(target.requestPointerLock?.()).catch(() => undefined); return; }
       if (e.button === 0 && this.grab(e.clientX, e.clientY)) return;
       target.setPointerCapture(e.pointerId); this.from = { x: e.clientX, y: e.clientY };
-      if (e.button === 0 && !e.altKey && this.turns()) this.steer = { x: 0, y: 0 }; else this.looking = true;
+      if (e.button === 0 && !e.altKey && this.turns()) this.steer = { x: 0, y: 0 }; else { this.looking = true; this.leaning = e.button === 2; }
     });
     target.addEventListener('pointermove', (e) => {
       this.idle = Math.min(this.idle, 5);
       if (this.steer) { const r = innerHeight * 0.22, x = (e.clientX - this.from.x) / r, y = (e.clientY - this.from.y) / r, l = Math.max(1, Math.hypot(x, y)); this.steer = { x: x / l, y: y / l }; this.idle = 0; }
-      if (this.looking) { this.lookX += e.movementX; this.lookY += e.movementY; }
+      if (this.looking || this.onFoot) { this.lookX += e.movementX; this.lookY += e.movementY; }
     });
     const up = () => { this.steer = null; this.looking = false; };
     target.addEventListener('pointerup', up); target.addEventListener('pointercancel', up);
@@ -59,7 +70,7 @@ export class Input {
 
   read(dt: number): { push: V3; turn: V3; lever: number; look: { x: number; y: number } } {
     this.idle += dt;
-    const fine = this.held.has('ShiftLeft') || this.held.has('ShiftRight') ? 0.25 : 1;
+    const fine = !this.onFoot && this.running ? 0.25 : 1;
     let push = [this.key('KeyD', 'KeyA'), this.key('KeyR', 'KeyF'), this.key('KeyW', 'KeyS')], turn = [this.key('ArrowUp', 'ArrowDown'), this.key('ArrowLeft', 'ArrowRight'), this.key('KeyQ', 'KeyE')];
     let lever = this.leverMove, look = { x: this.lookX, y: this.lookY };
     this.leverMove = this.lookX = this.lookY = 0;

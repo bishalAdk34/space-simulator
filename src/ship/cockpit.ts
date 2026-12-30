@@ -49,7 +49,7 @@ function card(): Texture {
   k.strokeStyle = 'rgba(60,50,30,.35)'; k.lineWidth = 1.5; k.beginPath(); k.moveTo(0, 268); k.lineTo(384, 272); k.stroke();
   k.fillStyle = '#26231c'; k.font = '700 30px "Segoe UI", system-ui, sans-serif'; k.fillText('FLIGHT CARD', 24, 50); k.fillRect(24, 64, 336, 3);
   k.font = '500 25px "Segoe UI", system-ui, sans-serif';
-  [['W S', 'ahead, back'], ['A D R F', 'sideways'], ['Q E', 'roll'], ['arrows', 'turn'], ['Tab', 'destination'], ['G', 'go there'], ['C', 'cruise drive'], ['Z', 'assist'], ['V', 'cameras'], ['H', 'all controls']].forEach(([a, b], i) => { k.fillText(a, 24, 112 + i * 42); k.fillText(b, 160, 112 + i * 42); });
+  [['W S', 'ahead, back'], ['A D R F', 'sideways'], ['Q E', 'roll'], ['arrows', 'turn'], ['Tab', 'destination'], ['G', 'go there'], ['C', 'cruise drive'], ['B', 'boost'], ['Z', 'assist'], ['V', 'cameras'], ['H', 'all controls']].forEach(([a, b], i) => { k.fillText(a, 24, 110 + i * 40); k.fillText(b, 160, 110 + i * 40); });
   return canvasTexture(c);
 }
 

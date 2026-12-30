@@ -56,7 +56,7 @@ describe('raid', () => {
     for (let s = 1; s <= 8; s++) { const a = trip(s, 60, () => STILL).n, b = trip(s, 60, careful).n; still += a.rock + a.bolt; safe += b.rock + b.bolt; }
     expect(still / 8).toBeGreaterThan(6); expect(safe / 8).toBeLessThan(3);
   });
-  it('aliens come, shoot and leave', () => { const { r, n } = trip(3, 24, careful); expect(n.aliens).toBe(1); expect(n.fire).toBeGreaterThan(5); for (let i = 0; i < 1200; i++) r.update(1 / 60, STILL, { travelling: true, open: false }); expect(r.aliens).toHaveLength(0); });
+  it('aliens come, shoot and leave', () => { const { r, n } = trip(3, 26, careful); expect(n.aliens).toBe(1); expect(n.fire).toBeGreaterThan(5); for (let i = 0; i < 1200; i++) r.update(1 / 60, STILL, { travelling: true, open: false }); expect(r.aliens).toHaveLength(0); });
   it('stays in its lane and comes back to the middle after the trip', () => {
     const { r } = trip(2, 5, () => ({ x: 1, y: 1 })); expect(r.x).toBe(LANE.x); expect(r.y).toBe(LANE.y);
     for (let i = 0; i < 600; i++) r.update(1 / 60, STILL, { travelling: false, open: false }); expect(Math.hypot(r.x, r.y)).toBeLessThan(0.5); expect(r.power).toBe(0);

@@ -2,6 +2,7 @@ import { body } from '../data/bodies';
 import { entry, LOGGED } from '../data/log';
 import type { Level } from '../game/raid';
 import type { Trip } from '../save';
+import { FAR } from '../data/deep';
 import { STARS } from '../data/destinations';
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = ''): HTMLElementTagNameMap[K] => { const n = document.createElement(tag); n.textContent = text; if (cls) n.className = cls; return n; };
@@ -31,11 +32,19 @@ export function drawLog(panel: HTMLElement, log: Readonly<Record<string, string>
     page.append(make('h2', body(chosen).name), make('p', `Read from orbit on ${new Date(log[chosen]).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`, 'dim'));
     for (const [k, v] of e.readings) table.append(make('dt', k), make('dd', v));
     page.append(table, ...e.facts.map((f) => make('p', f)));
-    const star = STARS.find((s) => s.id === chosen); if (star) page.append(make('p', star.known, 'dim'));
+    const star = [...STARS, ...FAR].find((s) => s.id === chosen); if (star) page.append(make('p', star.known, 'dim'));
     e.sources.forEach((s, i) => { const a = make('a', s.name); a.href = s.url; a.target = '_blank'; a.rel = 'noreferrer'; from.append(...(i ? [', ', a] : [a])); });
     page.append(from);
   }
   panel.replaceChildren(side, page);
+}
+
+export interface Result { title: string; text: string; rows: readonly (readonly [name: string, value: string, /** Good enough for gold. */ good: boolean])[]; buttons: { text: string; act: () => void }[] }
+/** How a mission ended, and what to do next. */
+export function drawResult(panel: HTMLElement, r: Result): void {
+  const list = make('dl'), row = make('div', '', 'row'); for (const [k, v, good] of r.rows) list.append(make('dt', k), make('dd', good ? `${v}  ✓` : v));
+  r.buttons.forEach((b, i) => { const e = make('button', b.text, i ? '' : 'main'); e.addEventListener('click', b.act); row.append(e); });
+  panel.replaceChildren(make('h2', r.title), make('p', r.text), ...(r.rows.length ? [list] : []), row);
 }
 
 export interface Choices { quality: string; level: Level; muted: boolean; action: boolean; kept: boolean }

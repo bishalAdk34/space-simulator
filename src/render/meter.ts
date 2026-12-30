@@ -12,29 +12,33 @@ export class LightMeter {
   private readonly data = new Float32Array(W * H * 4);
   /** Light from outside that falls on the cabin, lux. */
   indoors = 0;
+  /** On foot outside: what stands about is drawn as bright as it should look, whatever the exposure, so only the world behind it is judged. */
+  outside = false;
   /**
    * The cabin counts only as far as it is lit from outside. Its displays follow the exposure, so judging by them
    * would make the eye chase itself, and keep the filter on beside a star.
    */
-  private readonly count = { value: 1 };
+  private readonly count = { value: 1 }; private readonly hides = { value: 1 };
   private pending = false;
   goal = 1e-5;
+  /** The sky is opened up by a rule of its own out here, so only the light on the ship is judged. */
+  blind = false; private readonly sees = { value: 1 };
   /** Luminance of the star nearby, cd/m^2. */
   face = SUN_FACE;
 
   constructor(picture: Texture, cabin: { value: Texture | null }) {
     this.scene.add(fullScreen(new ShaderMaterial({
-      uniforms: { uScene: { value: picture }, uCabin: cabin, uCount: this.count },
+      uniforms: { uScene: { value: picture }, uCabin: cabin, uCount: this.count, uHides: this.hides, uSees: this.sees },
       vertexShader: 'varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.5, 1.0); }',
       fragmentShader: /* glsl */ `
-        uniform sampler2D uScene, uCabin; uniform float uCount; varying vec2 vUv;
+        uniform sampler2D uScene, uCabin; uniform float uCount, uHides, uSees; varying vec2 vUv;
         // Undoes what the cabin did for the screen. Anything burnt out counts as 2.4 times display white.
         vec3 light(vec3 c) { c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); float m = max(c.r, max(c.g, c.b)); return m <= 0.6 ? c : c / m * (0.6 - 0.4 * log(max(1.0 - m, 0.0045) / 0.4)); }
         void main() {
           float s = 0.0, m = 0.0; vec2 c = 1.0 / vec2(${W}.0, ${H}.0);
           for (int y = 0; y < 5; y++) for (int x = 0; x < 5; x++) {
             vec2 p = vUv + (vec2(x, y) - 2.0) / 5.0 * c; vec4 k = texture2D(uCabin, p);
-            vec3 v = texture2D(uScene, p).rgb * (1.0 - k.a) + light(k.rgb) * uCount;
+            vec3 v = texture2D(uScene, p).rgb * (1.0 - k.a * uHides) * uSees + light(k.rgb) * uCount;
             float l = dot(v, vec3(0.2126, 0.7152, 0.0722)); s += l; m = max(m, l);
           }
           gl_FragColor = vec4(s / 25.0, m, 0.0, 1.0);
@@ -59,7 +63,7 @@ export class LightMeter {
   /** `now` waits for the answer; otherwise it arrives a frame or two later without stalling. */
   update(renderer: WebGLRenderer, exposure: number, now: boolean): void {
     if (this.pending && !now) return;
-    this.count.value = exposure < FILTER_FROM ? 0 : Math.min(1, this.indoors / 0.05);
+    this.sees.value = this.blind ? 0 : 1; this.hides.value = this.outside ? 0 : 1; this.count.value = this.outside || exposure < FILTER_FROM ? 0 : Math.min(1, this.indoors / 0.05);
     renderer.setRenderTarget(this.target);
     renderer.render(this.scene, this.camera);
     if (now) { renderer.readRenderTargetPixels(this.target, 0, 0, W, H, this.data); this.read(exposure); return; }

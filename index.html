@@ -22,11 +22,34 @@
   #path::after { content: ""; position: absolute; width: 27px; height: 1.5px; left: -13px; top: -0.5px; background: linear-gradient(90deg, var(--ink) 7px, transparent 7px 20px, var(--ink) 20px); }
   #steer::before { content: ""; position: absolute; width: 8px; height: 8px; left: -4px; top: -4px; border-radius: 50%; background: var(--amber); }
   #message, #prompt, #line { left: 50%; transform: translateX(-50%); white-space: pre; text-align: center; }
-  #message, #prompt { top: 64.6%; } #prompt { opacity: 1; } /* on the dark edge above the instruments */ .chase #message, .chase #prompt { top: 23%; } /* clear of the ship */ #line { top: auto; bottom: 26px; font-size: 16px; }
-  #fact { top: 25%; mask-image: linear-gradient(transparent, #000 24px calc(100% - 24px), transparent); box-sizing: border-box; width: min(600px, 60vw); padding: 26px 90px 30px max(40px, 7vw); background: linear-gradient(90deg, #000b 0, #0008 55%, transparent); font: 400 clamp(17px, 2.6vh, 25px)/1.3 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; text-wrap: balance; }
+  #message, #prompt { top: 64.6%; } #prompt { opacity: 1; } /* on the dark edge above the instruments */ .chase #message, .chase #prompt, .foot #message { top: 23%; } /* clear of the ship */ #message { width: max-content; max-width: 94vw; white-space: pre-wrap; text-wrap: balance; } .chase #message, .foot #message { max-width: max(300px, min(580px, 100vw - 730px)); box-sizing: border-box; } /* clear of the mission */ .foot #line { opacity: 0 !important; } #line { top: auto; bottom: 26px; font-size: 16px; }
+  #fact { top: 25%; mask-image: linear-gradient(transparent, #000 24px calc(100% - 24px), transparent); box-sizing: border-box; width: max-content; min-width: min(600px, 60vw); max-width: 100vw; padding: 26px min(90px, 7vw) 30px max(24px, 7vw); background: linear-gradient(90deg, #000b 0, #0008 55%, transparent); font: 400 clamp(17px, 2.6vh, 25px)/1.3 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; text-wrap: balance; }
   #fact-place { color: var(--amber); } #fact-place::after { content: ""; display: block; height: 2px; width: 100%; margin: 7px 0 10px; background: var(--amber); transform-origin: 0 0; transform: scaleX(0); }
-  #fact-big { font-size: clamp(38px, 7.6vh, 78px); font-weight: 600; line-height: 1.05; white-space: nowrap; } #fact-rest { margin-top: 8px; } #fact-more { margin-top: 12px; font-size: 0.8em; color: #b8ae96; } #fact-more:empty { display: none; }
+  #fact-big { font-size: clamp(38px, 7.6vh, 78px); font-weight: 600; line-height: 1.05; white-space: nowrap; } #fact-rest, #fact-more { contain: inline-size; } /* the big words set the width, the rest wraps to it */ #fact-rest { margin-top: 8px; } #fact-more { margin-top: 12px; font-size: 0.8em; color: #b8ae96; } #fact-more:empty { display: none; } @media (max-width: 600px) { #fact-big { white-space: normal; } }
   #fact.on #fact-place::after { transform: none; transition: transform 0.9s cubic-bezier(0.2, 0.7, 0.2, 1); } #fact-rest, #fact-more { opacity: 0; } #fact.on #fact-rest { opacity: 1; transition: opacity 0.7s 1s; } #fact.on #fact-more { opacity: 1; transition: opacity 0.7s 1.9s; }
+  #mission { left: auto; right: max(24px, 3vw); top: 25%; width: min(300px, 40vw); font: 400 17px/1.35 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; } #mission-task { color: var(--amber); }
+  #mission { background: #0d0c0aa6; padding: 9px 13px 0; box-sizing: border-box; } #beacon-text, #track-text { background: #0d0c0aa6; padding: 0 7px; } .foot #message, .foot #raid { background: #0d0c0aa6; padding: 4px 12px; } .foot #raid { left: 50%; right: auto; transform: translateX(-50%); } /* bright skies swallow amber */
+  #mission-row { display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px; } #mission-value { font-size: 34px; font-weight: 600; line-height: 1.1; } #mission.low #mission-value { color: #ff7a4d; }
+  #mission-track { height: 3px; margin: 5px 0 12px; background: #e2dccb33; } #mission-bar { height: 100%; background: var(--amber); transform-origin: 0 0; } #mission.low #mission-bar { background: #ff7a4d; }
+  #radio { position: absolute; left: 0; right: 0; top: calc(100% + 8px); opacity: 0; transition: opacity 0.5s; padding: 9px 13px; background: #0d0c0ad9; border-left: 3px solid var(--amber); font-size: 16px; text-wrap: pretty; }
+  @media (max-width: 760px) { #mission { top: 130px; } }
+  #sight { left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; border: 2px solid #e2dccbcc; border-radius: 50%; } #sight::after { content: ""; position: absolute; left: 11px; top: 11px; width: 4px; height: 4px; border-radius: 50%; background: #e2dccb; } #sight.lock { border-color: #ff7a4d; } #sight.lock::after { background: #ff7a4d; }
+  #scope { inset: 0; opacity: 0; transition: opacity 0.08s; background: radial-gradient(circle at center, transparent 40.5vh, #0b0a09 41.5vh); }
+  #scope::before { content: ""; position: absolute; left: 50%; top: 50%; width: 82vh; height: 82vh; transform: translate(-50%, -50%); border-radius: 50%; box-shadow: inset 0 0 9vh #000c; background: linear-gradient(#0d0c0a, #0d0c0a) 50% 0 / 2px 46% no-repeat, linear-gradient(#0d0c0a, #0d0c0a) 50% 100% / 2px 46% no-repeat, linear-gradient(#0d0c0a, #0d0c0a) 0 50% / 46% 2px no-repeat, linear-gradient(#0d0c0a, #0d0c0a) 100% 50% / 46% 2px no-repeat; }
+  #scope::after { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #ff3a1a; } #scope.lock::after { box-shadow: 0 0 0 5px #ff3a1a66; } #scope-far { position: absolute; left: calc(50% + 14px); top: calc(50% + 12px); color: #1a0f08; font-weight: 600; text-shadow: none; }
+  #radar { left: 24px; top: auto; bottom: 26px; width: 168px; height: 168px; transition: opacity 0.3s; }
+  .foot #voice { bottom: 34px; max-width: min(720px, 100vw - 440px); } #from { left: 50%; top: 50%; color: #ff5a3a; transition: opacity 0.15s; } #from svg { position: absolute; left: -150px; top: -150px; }
+  #voice { left: 50%; top: auto; bottom: 58px; opacity: 0; transition: opacity 0.25s; transform: translateX(-50%); max-width: min(720px, 86vw); text-align: center; padding: 7px 14px; background: #0d0c0ab3; font-size: 18px; z-index: 1; } #voice b { color: var(--amber); font-weight: 600; margin-right: 10px; }
+  #sight.rocket { width: 92px; height: 92px; margin: -46px; border: 2px dashed #e2dccb99; } #sight.rocket::after { left: 44px; top: 44px; }
+  #track { --s: 40px; --c: var(--amber); color: var(--c); white-space: nowrap; } #track.locked { --c: #ff5a36; } #track::before { content: ""; position: absolute; width: var(--s); height: var(--s); left: calc(var(--s) / -2); top: calc(var(--s) / -2);
+    background: linear-gradient(var(--c) 0 0) 0 0 / 11px 2px, linear-gradient(var(--c) 0 0) 0 0 / 2px 11px, linear-gradient(var(--c) 0 0) 100% 0 / 11px 2px, linear-gradient(var(--c) 0 0) 100% 0 / 2px 11px, linear-gradient(var(--c) 0 0) 0 100% / 11px 2px, linear-gradient(var(--c) 0 0) 0 100% / 2px 11px, linear-gradient(var(--c) 0 0) 100% 100% / 11px 2px, linear-gradient(var(--c) 0 0) 100% 100% / 2px 11px; background-repeat: no-repeat; } #track-text { position: absolute; left: 50%; top: calc(var(--s) / 2 + 5px); transform: translateX(-50%); font-weight: 600; }
+  #arms { left: auto; top: auto; right: 24px; bottom: 26px; display: grid; gap: 5px; font: 600 16px/1.2 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; transition: opacity 0.3s; } #arms > div { width: 150px; padding: 7px 12px; box-sizing: border-box; background: #0d0c0ab3; border-left: 3px solid #4a4334; color: #a39a83; } #arms b { display: inline-block; width: 20px; }
+  #arms:not(.rocket) > :first-child, #arms.rocket > :nth-child(2) { background: #0d0c0ae6; border-color: var(--amber); color: var(--ink); } #arms:not(.rocket) > :first-child b, #arms.rocket > :nth-child(2) b { color: var(--amber); } #arms i { display: block; height: 3px; margin-top: 6px; background: #4a4334; } #arms-bar { display: block; height: 100%; background: var(--amber); transform-origin: 0 0; } #arms.loading #arms-bar { background: #a39a83; } #call-bar { display: block; height: 100%; background: #a39a83; transform-origin: 0 0; } #call.ready { color: var(--ink); border-color: #59b4ff; } #call.ready b { color: #59b4ff; } #call.ready #call-bar { background: #59b4ff; }
+  #hurt { inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, #b3200acc 120%); }
+  #beacon { color: var(--amber); transition: opacity 0.4s; white-space: nowrap; } #beacon::before { content: ""; position: absolute; left: -8px; top: -8px; width: 13px; height: 13px; border: 2px solid var(--amber); transform: rotate(45deg); } #beacon.off::before { background: var(--amber); }
+  #beacon-text { position: absolute; left: 18px; top: -11px; } #beacon.left #beacon-text { left: auto; right: 18px; }
+  #result { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(460px, 92vw); padding: 24px 32px; outline: none; } #result h2 { font: 600 30px/1.15 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; } #result dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; margin: 16px 0 20px; } #result dt { color: #a39a83; } #result dd { margin: 0; font-variant-numeric: tabular-nums; } #result .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  #result button { background: #1a1610; border: 1px solid #6b6048; color: var(--ink); font: inherit; font-size: 15px; padding: 7px 15px; cursor: pointer; } #result button:hover { color: var(--amber); border-color: var(--amber); } #result .main { background: var(--amber); color: #1a1206; font-weight: 600; } #result .main:hover { background: #ffc765; color: #1a1206; }
   #known { left: 50%; top: 34px; transform: translateX(-50%); width: min(620px, 80vw); text-align: center; text-wrap: balance; font-size: 14px; }
   #prompt b, #help b { color: var(--amber); font-weight: 600; }
   .panel { position: fixed; background: #0d0c0a; border: 1px solid #4a4334; color: var(--ink); box-sizing: border-box; }
@@ -34,6 +57,7 @@
   #list { right: 40px; top: 8%; width: 330px; padding: 8px 0; max-height: 84%; overflow: auto; }
   #list button { display: flex; justify-content: space-between; width: 100%; padding: 6px 18px; background: none; border: 0; color: var(--ink); font: inherit; cursor: pointer; text-align: left; }
   #list button span { color: #a39a83; font-variant-numeric: tabular-nums; }
+  #list h3 { margin: 12px 18px 4px; font-size: 13px; font-weight: 600; color: #a39a83; } #list h3:first-child { margin-top: 4px; }
   #list button:hover, #list button:focus { background: #2b2112; color: var(--amber); outline: none; }
   #help { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 22px 30px; display: grid; grid-template-columns: auto auto auto; gap: 4px 26px; max-width: 94vw; max-height: 92vh; overflow: auto; }
   #help[hidden] { display: none; }
@@ -50,14 +74,31 @@
   #log nav button:hover, #log nav [aria-current] { background: #2b2112; color: var(--amber); } #log nav .blank { color: #756d5a; background: none; cursor: default; }
   #log article { overflow: auto; padding: 16px 28px; } #log dl { display: grid; grid-template-columns: 120px 1fr; gap: 6px 16px; margin: 14px 0 18px; } #log dt { color: #a39a83; } #log dd { margin: 0; font-variant-numeric: tabular-nums; } #log .from { margin-top: 18px; font-size: 13px; }
   #log table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; } #log th { text-align: left; font-weight: 400; color: #a39a83; } #log th, #log td { padding: 4px 12px 4px 0; } #log .best { color: var(--amber); }
+  #gravity { left: 24px; top: 34px; white-space: pre; font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; } #gravity.low { color: #ff8a5c; }
   #photos { left: auto; top: auto; right: 14px; bottom: 8px; font-size: 11px; }
   #guide { left: 0; right: 0; top: 48px; text-align: center; font-size: 16px; }
   #choices { position: fixed; left: 50%; top: 80px; transform: translateX(-50%); display: flex; gap: 8px; opacity: 0; visibility: hidden; transition: opacity 0.4s, visibility 0.4s; } #choices.on { opacity: 1; visibility: visible; }
   #choices button { background: #0d0c0ad9; border: 1px solid #6b6048; color: var(--ink); font: inherit; font-size: 15px; padding: 7px 15px; cursor: pointer; white-space: nowrap; } #choices button:hover { border-color: var(--amber); color: var(--amber); } #choices b { color: var(--amber); font-weight: 600; margin-right: 9px; }
+  /* The boost dial: blades that light one after another round a big readout. */
+  #boost { --hot: var(--amber); position: fixed; right: 20px; bottom: 18px; width: 178px; height: 156px; padding: 0; border: 0; color: var(--ink); font: 600 15px/1.2 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; background: none; opacity: 0; visibility: hidden; transition: opacity 0.4s, visibility 0.4s; } #boost.on { opacity: 1; visibility: visible; }
+  #boost::before { content: ""; position: absolute; left: -11px; top: -11px; width: 200px; height: 200px; background: radial-gradient(closest-side, #0b0a08e0 58%, #0b0a0880 80%, transparent); }
+  #boost svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; } #boost-blades path { fill: color-mix(in srgb, var(--blade) calc(var(--on, 0) * 100%), #57503f); --blade: color-mix(in oklab, #a8641c, #ffc45c calc(var(--i) * 100%)); }
+  #boost-big, #boost-small, #boost-gain { position: absolute; left: 0; right: 0; text-align: center; font-variant-numeric: tabular-nums; } #boost-big { top: 57px; font-size: 38px; line-height: 1; } #boost-small { top: 99px; color: #c9bfa8; }
+  #boost.ready { cursor: pointer; } #boost.ready #boost-big { top: 52px; left: 50%; right: auto; width: 46px; margin-left: -23px; line-height: 42px; font-size: 30px; color: #14110b; background: var(--amber); border-radius: 7px; animation: boost-key 1.1s ease-in-out infinite; } #boost.ready #boost-small { color: var(--amber); }
+  #boost.ready #boost-blades path { animation: boost-sweep 1.1s linear infinite; animation-delay: calc(var(--i) * 0.7s - 1.1s); } #boost.ready:hover #boost-big { background: #ffc765; }
+  #boost.running #boost-blades path { --blade: color-mix(in oklab, #3d8dff, #f2faff calc(var(--i) * 100%)); } #boost.running svg { filter: drop-shadow(0 0 6px #4aa0ff); } #boost.running #boost-big { color: #eaf5ff; text-shadow: 0 0 14px #4aa0ff; } #boost.running #boost-small { color: #a9d3ff; }
+  #boost-gain { top: -22px; color: #ffd27a; font-size: 20px; text-shadow: 0 0 4px #000; opacity: 0; } #boost-gain.on { animation: boost-gain 1.3s ease-out; }
+  @keyframes boost-key { 50% { transform: translateY(2px) scale(0.95); } } @keyframes boost-sweep { 0%, 35%, 100% { opacity: 1; } 12% { opacity: 0.35; } } @keyframes boost-gain { 0% { opacity: 0; transform: translateY(24px); } 18%, 60% { opacity: 1; } 100% { opacity: 0; transform: translateY(-14px); } }
+  /* Light rushing past the edges of the picture during a boost. Only moves and fades, so the graphics card does it all. */
+  #rush { position: fixed; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; } #rush.on { visibility: visible; } #rush::before, #rush::after { content: ""; position: absolute; inset: -12%; background: repeating-conic-gradient(from 3deg at 50% 45%, #cfe6ff00 0 5.3deg, #cfe6ff70 5.7deg, #cfe6ff00 6.1deg 14.9deg, #8fc4ff60 15.2deg, #8fc4ff00 15.5deg 23deg); -webkit-mask: radial-gradient(ellipse at 50% 45%, transparent 42%, #000 78%); mask: radial-gradient(ellipse at 50% 45%, transparent 42%, #000 78%); }
+  #rush.on::before, #rush.on::after { animation: rush 0.5s linear infinite; } #rush::after { rotate: 9deg; } #rush.on::after { animation-delay: -0.25s; } @keyframes rush { 0% { transform: scale(0.85); opacity: 0; } 50% { opacity: 1; } 100% { transform: scale(1.35); opacity: 0; } }
+  @media (max-width: 600px), (max-height: 540px) { #boost { transform: scale(0.75); transform-origin: 100% 100%; } }
+  @media (prefers-reduced-motion: reduce) { #boost.ready #boost-big, #boost.ready #boost-blades path { animation: none; } #rush { display: none; } }
   #aim { color: var(--amber); transition: opacity 0.3s; } #aim svg { position: absolute; left: -28px; top: -28px; } #aim path, #aim.off circle { display: none; } #aim.off path { display: inline; }
   #nose::before { content: ""; position: absolute; width: 17px; height: 17px; left: -8.5px; top: -8.5px; background: linear-gradient(var(--ink) 0 0) 50% 50% / 17px 1.5px no-repeat, linear-gradient(var(--ink) 0 0) 50% 50% / 1.5px 17px no-repeat; }
   #home { display: none; position: fixed; inset: 0; box-sizing: border-box; padding: 0 0 0 max(40px, 7vw); flex-direction: column; justify-content: center; align-items: flex-start; pointer-events: none; background: linear-gradient(90deg, #000d 0, #0009 26%, transparent 52%); }
-  body.home #home { display: flex; } body.home .hud, body.home #choices { opacity: 0 !important; visibility: hidden; }
+  @media (min-width: 900px) { body.home :is(#log, #help, #credits, #settings) { left: auto; right: 40px; translate: none; } body.home :is(#log, #credits) { transform: none; } body.home :is(#help, #settings) { transform: translateY(-50%); } body.home:has(.panel:not([hidden])) #home > p { visibility: hidden; } } /* beside the menu, not over it */
+  body.home #home { display: flex; } body.home .hud, body.home #choices, body.home #boost, body.home #rush { opacity: 0 !important; visibility: hidden; }
   #home h1 { margin: 0 0 0 -11px; line-height: 0; } #home h1 svg { height: clamp(104px, 21vh, 250px); max-width: calc(100vw - 48px); overflow: visible; }
   #home .glow { transform-origin: 136px 50px; animation: glow 7s ease-in-out infinite alternate; } #home .near, #home .far { fill: #a9d2f5; stroke: #1a1206; stroke-width: 2.5; }
   @keyframes glow { from { opacity: 0.72; } to { opacity: 1; transform: scale(1.09); } }
@@ -82,6 +123,17 @@
   #settings { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(480px, 92vw); padding: 18px 28px 10px; }
   #settings .row { display: flex; justify-content: space-between; align-items: center; margin: 10px 0; } #settings .row > span:last-child { display: flex; gap: 6px; }
   #settings button { background: #1a1610; border: 1px solid #4a4334; color: var(--ink); font: inherit; padding: 5px 13px; cursor: pointer; } #settings button:hover, #settings [aria-pressed=true] { color: var(--amber); border-color: var(--amber); }
+  /* Looking round a world from space. */
+  #tour { left: 24px; top: 24px; width: 292px; max-height: calc(100vh - 48px); overflow: auto; padding: 16px 18px 14px; font-size: 15px; } #tour h2 { font: 600 30px/1.1 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; margin: 0; }
+  .tour-where { color: #a39a83; font-variant-numeric: tabular-nums; margin: 4px 0 10px; } .tour-list { margin: 0 -18px; }
+  .tour-row { display: block; width: 100%; padding: 5px 18px; background: none; border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; } .tour-row:hover, .tour-row[aria-current] { background: #2b2112; color: var(--amber); }
+  #tour .tour-card { margin: 12px 0; text-wrap: pretty; } .tour-card b { display: block; color: var(--amber); font-weight: 600; } #tour .tour-help { margin: 10px 0 0; color: #a39a83; font-size: 13px; }
+  .tour-ends { display: flex; flex-wrap: wrap; gap: 8px; } .tour-ends button { background: #1a1610; border: 1px solid #6b6048; color: var(--ink); font: inherit; padding: 6px 11px; cursor: pointer; white-space: nowrap; } .tour-ends button:hover { border-color: var(--amber); color: var(--amber); } .tour-ends b { color: var(--amber); font-weight: 600; margin-right: 8px; }
+  #tour-marks { position: fixed; inset: 0; overflow: hidden; pointer-events: none; } #tour-marks[hidden] { display: none; }
+  .tour-dot { position: absolute; left: -12px; top: -12px; width: 24px; height: 24px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; cursor: pointer; pointer-events: auto; transition: opacity 0.25s; } .tour-dot::before { content: ""; position: absolute; left: 7px; top: 7px; width: 10px; height: 10px; box-sizing: border-box; border: 2px solid var(--ink); border-radius: 50%; box-shadow: 0 0 3px #000, inset 0 0 3px #000; }
+  .tour-dot span { position: absolute; left: 23px; top: 1px; padding: 0 6px; white-space: nowrap; background: #0d0c0aa6; } .tour-dot.on span, .tour-dot:hover span { background: #0d0c0ae0; } .tour-dot:hover, .tour-dot.on { color: var(--amber); z-index: 1; } .tour-dot:hover::before, .tour-dot.on::before { border-color: var(--amber); } .tour-dot.on::before { background: var(--amber); } .tour-dot.bare:not(:hover) span { display: none; } .tour-dot.gone { opacity: 0; pointer-events: none; }
+  body.touring .hud:not(#message), body.touring #choices, body.touring #boost, body.touring #rush { visibility: hidden !important; } body.touring #message { top: auto; bottom: 40px; }
+  @media (max-width: 760px) { #tour { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 44vh; } body.touring #message { bottom: 46vh; } }
   #credits { left: 50%; top: 6%; transform: translateX(-50%); width: min(760px, 92vw); max-height: 88%; overflow: auto; padding: 10px 30px 22px; }
   #credits h2 { font-size: 16px; font-weight: 600; color: var(--amber); margin: 16px 0 4px; } #credits p { margin: 0 0 8px; overflow-wrap: anywhere; } #credits a { color: var(--ink); }
 </style>
@@ -113,14 +165,23 @@
 <div id="raid" class="hud"></div>
 <div id="guide" class="hud"></div>
 <div id="photos" class="hud"></div>
+<div id="gravity" class="hud"></div>
 <div id="choices"></div>
+<div id="rush"></div>
+<button id="boost" tabindex="-1"><svg viewBox="0 0 200 175" aria-hidden="true"><g id="boost-blades"></g></svg><div id="boost-big"></div><div id="boost-small"></div><div id="boost-gain"></div></button>
 <div id="aim" class="hud"><svg width="56" height="56" viewBox="-28 -28 56 56" fill="none" stroke="currentColor" stroke-width="2"><circle r="22"/><path d="M-9 -15 L17 0 L-9 15 L-3 0 Z" fill="currentColor" stroke="none"/></svg></div>
 <div id="nose" class="hud"></div>
 <div id="message" class="hud"></div>
 <div id="fact" class="hud"><div id="fact-place"></div><div id="fact-big"></div><div id="fact-rest"></div><div id="fact-more"></div></div>
+<div id="beacon" class="hud"><div id="beacon-text"></div></div>
+<div id="hurt" class="hud"></div><div id="from" class="hud"><svg width="300" height="300" viewBox="-150 -150 300 300"><path d="M-52 -121A132 132 0 0 1 52 -121L43 -100A109 109 0 0 0 -43 -100Z" fill="currentColor"/></svg></div><div id="scope" class="hud"><span id="scope-far"></span></div><div id="voice" class="hud" role="status"></div><div id="sight" class="hud"></div><div id="track" class="hud"><div id="track-text"></div></div>
+<canvas id="radar" class="hud" aria-hidden="true"></canvas><div id="arms" class="hud"><div><b>1</b>Rifle</div><div><b>2</b>Rockets<i><span id="arms-bar"></span></i></div><div id="call"><b>Y</b><span id="call-text"></span><i><span id="call-bar"></span></i></div></div>
+<div id="mission" class="hud"><div id="mission-task"></div><div id="mission-row"><span id="mission-name"></span><span id="mission-value"></span></div><div id="mission-track"><div id="mission-bar"></div></div><div id="radio" role="status"></div></div>
 <div id="known" class="hud"></div>
 <div id="prompt" class="hud"></div>
+<div id="tour-marks" hidden></div><section id="tour" class="panel" aria-label="Places to see" hidden></section>
 <div id="list" class="panel" hidden></div>
+<div id="result" class="panel" tabindex="-1" hidden></div>
 <div id="help" class="panel" hidden>
   <span class="head">Action</span><span class="head">Keyboard and mouse</span><span class="head">Gamepad</span>
   <span>Turn</span><b>drag, or arrows</b><b>right stick</b>
@@ -133,12 +194,21 @@
   <span>Choose the destination ahead</span><b>T</b><b>press right stick</b>
   <span>Go there, or stop going</span><b>G</b><b>A</b>
   <span>Line up and cruise there, or stop</span><b>C</b><b>X</b>
-  <span>Jump to a star, with the nose on it</span><b>J</b><b></b>
+  <span>Jump to a star, black hole or galaxy, with the nose on it</span><b>J</b><b></b>
+  <span>Boost for 5 seconds, when its store is full</span><b>B</b><b></b>
   <span>Land on the nearest world, or take off</span><b>N</b><b></b>
   <span>Scan from orbit, for the logbook</span><b>X</b><b>B</b>
+  <span>Look round a world from space, or go back to the ship</span><b>I</b><b></b>
+  <span>Looking round: turn, zoom, lean, next place, move the Sun</span><b>drag, wheel, right-drag, T, . and ,</b><b></b>
   <span>Logbook and trip scores</span><b>O</b><b></b>
   <span>Shoot while travelling</span><b>hold Space or the mouse button</b><b>RB</b>
   <span>Next target for the guns, while travelling</span><b>T</b><b>press right stick</b>
+  <span>Get out on Titan, or back in</span><b>E</b><b></b>
+  <span>On foot: walk, run, jump</span><b>W A S D, Shift, Space</b><b></b>
+  <span>On foot: aim, shoot</span><b>mouse or arrows, left button or F</b><b></b>
+  <span>On foot: rifle, or rockets against portals and craft</span><b>1, 2, T or wheel</b><b>up, down</b>
+  <span>On foot: look through the scope</span><b>hold right button or Q</b><b></b>
+  <span>Call for help in the battle for Titan</span><b>Y</b><b>Y</b>
   <span>Dodge while travelling</span><b>arrows, W A S D, or drag</b><b>either stick</b>
   <span>Cruise lever</span><b>wheel</b><b>up, down</b>
   <span>Flight assist</span><b>Z</b><b>Y</b>

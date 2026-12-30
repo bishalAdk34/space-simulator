@@ -1,4 +1,5 @@
 import type { BodyData } from '../data/bodies';
+import { sunless } from '../data/bodies';
 import { STARS } from '../data/destinations';
 
 /** What the hull can take. The ship is invented, so these are chosen; the heat, air and loads it meets are real. */
@@ -45,7 +46,7 @@ export function airDensity(id: string, height: number): number {
   return d < VACUUM ? 0 : d;
 }
 /** No ground to land on: a star, or a world of cloud. */
-export const bottomless = (b: BodyData): boolean => b.kind === 'star' || !!BREATH[b.id]?.deep;
+export const bottomless = (b: BodyData): boolean => sunless(b) || !!BREATH[b.id]?.deep;
 
 /** Mass per area against the wind, kg/m^2: as Apollo's capsule, about 5.5 t behind a shield 3.9 m wide with drag 1.3. */
 const BALLAST = 355;
@@ -54,26 +55,27 @@ export const drag = (density: number, v: number): number => (density * (v * 1000
 /** Heat from pushing through the air, W/m^2, for a nose about 1 m round. */
 export const entryHeat = (id: string, density: number, v: number): number => (BREATH[id]?.k ?? 0) * Math.sqrt(density) * (v * 1000) ** 3;
 
-export type Loss = 'heat' | 'load' | 'crash' | 'deep' | 'struck';
-export const LOSS_TEXT: Record<Loss, string> = { heat: 'The hull burned through', load: 'The hull broke up under the strain', struck: 'The ship took too many hits', crash: 'The ship hit the ground too fast', deep: 'The ship sank into depths that crush any hull' };
+export type Loss = 'heat' | 'load' | 'crash' | 'deep' | 'struck' | 'tide' | 'hole';
+export const LOSS_TEXT: Record<Loss, string> = { heat: 'The hull burned through', load: 'The hull broke up under the strain', tide: 'The tide of the black hole pulled the ship apart', hole: 'The ship crossed the horizon. Nothing comes back from there', struck: 'The ship took too many hits', crash: 'The ship hit the ground too fast', deep: 'The ship sank into depths that crush any hull' };
 
 /** Condition of the ship. */
 export class Hull {
   /** 1 is sound, 0 is lost. */ sound = 1;
   /** Skin temperature, K. */ skin = 280;
   /** Load on ship and crew, in g. */ load = 0;
+  /** Part of that load that comes from a black hole's tide, g. */ tide = 0;
   /** Heat from pushing through air, W/m^2. */ entry = 0;
   lost: Loss | null = null;
 
   hurt(amount: number, why: Loss): void { if (this.lost || amount <= 0) return; this.sound = Math.max(0, this.sound - amount); if (this.sound === 0) this.lost = why; }
-  reset(): void { this.sound = 1; this.skin = 280; this.load = this.entry = 0; this.lost = null; }
+  reset(): void { this.sound = 1; this.skin = 280; this.load = this.entry = this.tide = 0; this.lost = null; }
 
   /** `seconds` is how long passed for the ship; damage is felt in the pilot's own time. */
   update(dt: number, seconds: number, star: number): void {
     this.skin += (settles(star, this.entry) - this.skin) * (1 - Math.exp(-seconds / SKIN));
     const over = this.skin / HULL_LIMIT - 1, strain = this.load - LOAD_LIMIT;
     if (over > 0) this.hurt(dt * (0.05 + 1.5 * over), 'heat');
-    if (strain > 0) this.hurt(dt * 0.08 * strain, 'load');
+    if (strain > 0) this.hurt(dt * 0.08 * strain, this.tide > this.load / 2 ? 'tide' : 'load');
     // The crew patches things up once all is calm.
     if (!this.lost && this.skin < HULL_CAUTION && this.load < 4) this.sound = Math.min(1, this.sound + dt / 120);
   }

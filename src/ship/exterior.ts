@@ -1,8 +1,9 @@
 import { DISPLAY } from '../render/post';
-import { BackSide, BufferAttribute, BufferGeometry, CircleGeometry, CustomBlending, OneFactor, ZeroFactor, ConeGeometry, LatheGeometry, type Material, MeshDepthMaterial, MeshStandardMaterial, RGBADepthPacking, SphereGeometry, Vector2, Vector3, Vector4, Group, Mesh, ShaderMaterial, Matrix4, PlaneGeometry } from 'three';
+import { Box3, Raycaster, BackSide, BufferAttribute, BufferGeometry, CircleGeometry, CustomBlending, OneFactor, ZeroFactor, ConeGeometry, LatheGeometry, type Material, MeshDepthMaterial, MeshStandardMaterial, RGBADepthPacking, SphereGeometry, Vector2, Vector3, Vector4, Group, Mesh, ShaderMaterial, Matrix4, PlaneGeometry } from 'three';
 import { Parts, place, row, type Finish, type P3 } from './build';
 import { paint, shown } from './material';
 import { drop, type Model } from './model';
+import { SIDE } from '../sim/ship';
 
 const WHITE: Finish = { colour: 0xb9b5aa, rough: 0.7, wear: 0.45 }, GREY: Finish = { colour: 0x55564f, rough: 0.7, wear: 0.5 }, DARK: Finish = { colour: 0x1b1b1a, rough: 0.6, wear: 0.4 }, STEEL: Finish = { colour: 0x8d8a83, metal: 1, rough: 0.42, wear: 0.4 }, FOIL: Finish = { colour: 0x8f7a4c, metal: 0.8, rough: 0.38, wear: 0.2 };
 
@@ -34,7 +35,8 @@ export class Exterior {
   wear(m: Model | null): void {
     if (this.model) { this.group.remove(this.model.group); drop(this.model); }
     for (const f of this.flames) for (const o of [f.flame, f.mouth]) { this.group.remove(o); o.geometry.dispose(); o.material.dispose(); }
-    this.model = m; this.own.visible = !m; this.flames = [];
+    for (const j of this.fitted) { this.group.remove(j.mesh); j.mesh.geometry.dispose(); (j.mesh.material as ShaderMaterial).dispose(); }
+    this.model = m; this.own.visible = !m; this.flames = []; this.fitted = [];
     if (!m) return;
     this.group.add(m.group);
     this.flames = m.nozzles.map(({ at, r }) => {
@@ -45,8 +47,23 @@ export class Exterior {
       }));
       flame.position.copy(at); mouth.position.copy(at); this.group.add(flame, mouth); return { flame, mouth };
     });
+    this.fit(m);
   }
   private readonly jets: { mesh: Mesh; push: P3 }[] = [];
+  /** The same for a ship from a file. */
+  private fitted: { mesh: Mesh; push: P3 }[] = [];
+  /** Small thrusters for a ship from a file: on its skin fore and aft, found by looking at it from each side, and two that push back from the front. */
+  private fit(m: Model): void {
+    m.group.updateMatrixWorld(true);
+    const box = new Box3().setFromObject(m.group), c = box.getCenter(new Vector3()), s = box.getSize(new Vector3()), ray = new Raycaster(), spots: [Vector3, Vector3][] = [];
+    for (const z of [box.min.z + s.z * 0.28, box.min.z + s.z * 0.72]) for (const d of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]]) spots.push([new Vector3(c.x, c.y, z), new Vector3(...d)]);
+    for (const x of [-0.06, 0.06]) spots.push([new Vector3(c.x + x * s.x, c.y, c.z), new Vector3(0, 0, -1)]);
+    for (const [from, d] of spots) {
+      ray.set(from.clone().addScaledVector(d, 20), d.clone().negate()); const hit = ray.intersectObject(m.group, true)[0]; if (!hit) continue;
+      const mesh = new Mesh(new ConeGeometry(0.2, 1.3, 12, 1, true).translate(0, -0.65, 0), this.puff(0.9)); mesh.quaternion.setFromUnitVectors(new Vector3(0, -1, 0), d); mesh.position.copy(hit.point); mesh.visible = false;
+      this.group.add(mesh); this.fitted.push({ mesh, push: [-d.x, -d.y, -d.z] });
+    }
+  }
 
   constructor() {
     const p = new Parts(), shell = new Parts(), windows: [P3, P3, P3, P3][] = [], aft = (z: number) => place(0, 0, z, Math.PI / 2), polar = (r: number, a: number, z: number): P3 => [Math.cos(a) * r, Math.sin(a) * r, z];
@@ -160,10 +177,15 @@ export class Exterior {
 
   /** `power` turns light into screen brightness; thrust parts are in ship axes: right, up, forward. */
   animate(main: number, felt: readonly number[], spinUp: number, power: number, drive = 0): void {
+    power = Math.max(power, 0.7); // sunlit gas can be seen even where the eye has closed down for daylight
     const burn = Math.max(main * power, drive);
     for (const f of this.flames) { f.flame.visible = f.mouth.visible = burn > 0.02; f.flame.material.uniforms.uPower.value = burn; f.mouth.material.uniforms.uPower.value = burn; }
     this.plume.visible = !this.model && main > 0.02; this.plume.material.uniforms.uPower.value = main * power;
     const l = Math.max(1e-9, Math.hypot(felt[0], felt[1], Math.min(0, felt[2])));
-    this.jets.forEach((j, i) => { const on = l > 1e-4 ? (j.push[0] * felt[0] + j.push[1] * felt[1] - j.push[2] * Math.min(0, felt[2])) / l : 0, turn = spinUp > 0.05 && (i * 7) % 5 < 2 && l <= 1e-4; j.mesh.visible = !this.model && (on > 0.5 || turn); (j.mesh.material as ShaderMaterial).uniforms.uPower.value = power * 0.6; });
+    const show = (all: { mesh: Mesh; push: P3 }[], worn: boolean) => all.forEach((j, i) => {
+      const on = l > 1e-4 ? (j.push[0] * felt[0] + j.push[1] * felt[1] - j.push[2] * Math.min(0, felt[2])) / l : 0, turn = spinUp > 0.05 && (i * 7) % 5 < 2 && l <= 1e-4;
+      j.mesh.visible = worn && (on > 0.5 || turn); (j.mesh.material as ShaderMaterial).uniforms.uPower.value = power * (worn && this.model ? 2.2 : 0.6) * (turn ? 1 : Math.min(1, l / SIDE)); // as strong as the push
+    });
+    show(this.jets, !this.model); show(this.fitted, !!this.model);
   }
 }

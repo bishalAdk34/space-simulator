@@ -123,6 +123,25 @@ export class Cabin {
     if (this.crumbling) { const old = this.crumbling.gain; old.cancelScheduledValues(t); old.setTargetAtTime(0, t, 0.08); } // or a hail of rocks would pile up into a roar
     this.crumbling = g;
   }
+  /** An animal snarls as it bites: a rough low voice that rises and drops. */
+  snarl(v: number): void {
+    const c = this.ctx, t = c.currentTime, long = 0.55 + Math.random() * 0.2, low = 62 + Math.random() * 22, o = c.createOscillator(), rasp = c.createOscillator(), depth = c.createGain(), throat = c.createBiquadFilter(), breath = c.createBufferSource(), g = c.createGain();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(low, t); o.frequency.linearRampToValueAtTime(low * 1.7, t + 0.16); o.frequency.exponentialRampToValueAtTime(low * 0.8, t + long);
+    rasp.type = 'square'; rasp.frequency.value = 27 + Math.random() * 8; depth.gain.value = low * 0.35; rasp.connect(depth).connect(o.frequency);
+    throat.type = 'bandpass'; throat.Q.value = 1.1; throat.frequency.setValueAtTime(380, t); throat.frequency.linearRampToValueAtTime(950, t + 0.18); throat.frequency.exponentialRampToValueAtTime(300, t + long);
+    breath.buffer = this.white; const air = c.createGain(); air.gain.value = 0.35; breath.connect(air).connect(throat); o.connect(throat); throat.connect(g).connect(this.loud);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.5 * v, t + 0.05); g.gain.setValueAtTime(0.5 * v, t + 0.2); g.gain.exponentialRampToValueAtTime(1e-3, t + long);
+    for (const s of [o, rasp]) { s.start(t); s.stop(t + long + 0.02); } breath.start(t, Math.random() * 0.2, long);
+  }
+  /** A portal tears open, or with `shut` falls in on itself: a deep tone that bends, with a hiss over it. */
+  tear(v: number, shut = false): void {
+    const c = this.ctx, t = c.currentTime, long = shut ? 0.9 : 2, [from, to] = shut ? [190, 28] : [34, 150], g = c.createGain(), k = c.createBiquadFilter(), hiss = c.createBufferSource(), air = c.createGain(); k.type = 'bandpass'; k.Q.value = 2.5; k.frequency.setValueAtTime(from * 9, t); k.frequency.exponentialRampToValueAtTime(to * 9, t + long);
+    for (const [by, kind] of [[1, 'sawtooth'], [1.507, 'sine']] as const) { const o = c.createOscillator(), low = c.createBiquadFilter(); o.type = kind; low.type = 'lowpass'; low.frequency.value = 420; o.frequency.setValueAtTime(from * by, t); o.frequency.exponentialRampToValueAtTime(to * by, t + long); o.connect(low).connect(g); o.start(t); o.stop(t + long + 0.05); }
+    hiss.buffer = this.white; hiss.loop = true; air.gain.value = 0.5; hiss.connect(k).connect(air).connect(g); hiss.start(t); hiss.stop(t + long + 0.05);
+    g.gain.setValueAtTime(1e-3, t); g.gain.exponentialRampToValueAtTime(0.5 * v, t + long * (shut ? 0.1 : 0.6)); g.gain.exponentialRampToValueAtTime(1e-3, t + long); g.connect(this.loud);
+  }
+  /** A bomb on its way down: a whistle that falls. */
+  falling(): void { const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(1500, t); o.frequency.exponentialRampToValueAtTime(420, t + 2); g.gain.setValueAtTime(1e-3, t); g.gain.linearRampToValueAtTime(0.13, t + 1.6); g.gain.linearRampToValueAtTime(1e-3, t + 2.05); o.connect(g).connect(this.loud); o.start(t); o.stop(t + 2.1); }
   /** A rock rushes past. */
   whoosh(): void {
     const c = this.ctx, t = c.currentTime, s = c.createBufferSource(), k = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.white; s.loop = true; k.type = 'bandpass'; k.Q.value = 0.9;
@@ -139,6 +158,31 @@ export class Cabin {
     }
     // Every shot keeps it going until the next is due; without one it dies away.
     const g = f.gain.gain; g.cancelScheduledValues(t); g.setTargetAtTime(GUNS, t, 0.004); g.setTargetAtTime(0, t + BEAT, 0.03); f.until = t + BEAT + 0.15; f.source.stop(f.until + 0.05);
+  }
+  /** A noise on the ground: soft-edged, `v` loud, at `f` hertz, gone after `fall` seconds. */
+  private scuff(f: number, v: number, fall: number, at = 0): void {
+    const c = this.ctx, t = c.currentTime + at, s = c.createBufferSource(), k = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.white; k.type = 'lowpass'; k.frequency.value = f; g.gain.setValueAtTime(1e-4, t); g.gain.linearRampToValueAtTime(v, t + 0.012); g.gain.exponentialRampToValueAtTime(1e-4, t + fall);
+    s.connect(k).connect(g).connect(this.loud); s.start(t, Math.random() * 0.7); s.stop(t + fall + 0.02);
+  }
+  /** A boot on sand, `v` from 0 to 1. */
+  step(v: number): void { const w = 0.85 + Math.random() * 0.3; this.scuff(190 * w, 0.5 * v, 0.1); this.scuff(1500 * w, 0.09 * v, 0.13, 0.025); }
+  jump(): void { this.scuff(900, 0.16, 0.25); this.scuff(240, 0.4, 0.14); }
+  touch(): void { this.scuff(140, 0.9, 0.2); this.scuff(1200, 0.2, 0.3, 0.02); }
+  /** One heavy round from the scoped rifle. */
+  snipe(): void { this.scuff(5200, 0.6, 0.09); this.scuff(420, 1.1, 0.4); this.scuff(1100, 0.12, 0.9, 0.12); }
+  /** A rocket leaves its tube. */
+  launch(): void { this.scuff(3800, 0.8, 0.14); this.scuff(300, 1.3, 0.55); this.scuff(1500, 0.42, 1.5, 0.05); }
+  private wail: { tone: OscillatorNode; gain: GainNode } | null = null;
+  /** The siren of the station, `v` from 0 to 1: it rises and falls for as long as it is asked for. */
+  siren(v: number): void {
+    const c = this.ctx, t = c.currentTime; if (!this.wail && !v) return;
+    if (!this.wail) { const tone = c.createOscillator(), k = c.createBiquadFilter(), gain = c.createGain(); tone.type = 'sawtooth'; k.type = 'bandpass'; k.frequency.value = 760; k.Q.value = 1.2; gain.gain.value = 0; tone.connect(k).connect(gain).connect(this.loud); tone.start(); this.wail = { tone, gain }; }
+    this.wail.tone.frequency.setTargetAtTime(430 + 210 * Math.sin((t * 6.283) / 5.5), t, 0.12); this.wail.gain.gain.setTargetAtTime(0.075 * v, t, 0.4);
+  }
+  /** An energy weapon on the ground, `v` from 0 to 1. */
+  zap(v: number): void {
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(900 + Math.random() * 300, t); o.frequency.exponentialRampToValueAtTime(140, t + 0.16);
+    g.gain.setValueAtTime(0.11 * v, t); g.gain.exponentialRampToValueAtTime(1e-4, t + 0.18); o.connect(g).connect(this.loud); o.start(t); o.stop(t + 0.2);
   }
   /** A raider blowing up. */
   explosion(): void { this.take(this.blasts, this.bang, 0.08, this.hush); }
@@ -159,6 +203,16 @@ export class Cabin {
   }
   /** The landing was broken off. */
   stopLanding(): void { const p = this.playing; if (!p) return; this.playing = null; p.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.12); p.source.stop(this.ctx.currentTime + 0.7); }
+  /** One call of the rescue beacon. */
+  ping(): void {
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain(); o.frequency.value = 1180; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.008); g.gain.setValueAtTime(0.13, t + 0.07); g.gain.exponentialRampToValueAtTime(1e-4, t + 0.22); o.connect(g).connect(this.loud); o.start(t); o.stop(t + 0.24);
+  }
+  /** The radio opens: a crackle and a short tone. */
+  radio(): void {
+    const c = this.ctx, t = c.currentTime, s = c.createBufferSource(), k = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.white; s.loop = true; k.type = 'bandpass'; k.frequency.value = 1900; k.Q.value = 0.8;
+    g.gain.setValueAtTime(0, t); for (let i = 0; i < 9; i++) g.gain.linearRampToValueAtTime(i % 2 ? 0.05 : 0.16 + 0.12 * Math.random(), t + 0.02 + i * 0.045); g.gain.linearRampToValueAtTime(0, t + 0.5); s.connect(k).connect(g).connect(this.loud); s.start(t, Math.random() * 0.8); s.stop(t + 0.55);
+    const o = c.createOscillator(), h = c.createGain(); o.frequency.value = 2100; h.gain.setValueAtTime(0, t + 0.46); h.gain.linearRampToValueAtTime(0.05, t + 0.47); h.gain.setValueAtTime(0.05, t + 0.56); h.gain.linearRampToValueAtTime(0, t + 0.58); o.connect(h).connect(this.loud); o.start(t + 0.45); o.stop(t + 0.6);
+  }
   /** Two calls of the alarm. */
   warn(): void { this.alarm(); this.beep = this.ctx.currentTime + 1.1; }
   private alarm(): void {

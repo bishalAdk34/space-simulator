@@ -1,0 +1,23 @@
+// Walking, jumping and the scope on foot, with pictures: node tests/visual/moves.mjs folder [address]
+import { chromium } from 'playwright';
+const [out = 'shots', site = 'http://localhost:5178'] = process.argv.slice(2), b = await chromium.launch({ channel: 'msedge', headless: true, args: ['--use-angle=d3d11'] }), p = await b.newPage({ viewport: { width: 1280, height: 720 } }), errs = [];
+p.on('pageerror', (e) => errs.push(String(e.stack))); p.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errs.push(m.text().slice(0, 500)); });
+await p.goto(`${site}/?quality=low&play`); await p.waitForFunction(() => window.sim?.u.seen?.length, null, { timeout: 45000 });
+const run = (s) => p.evaluate(async (s) => { for (let i = 0; i < s * 60; i++) { sim.tick(1 / 60); if (i % 40 === 0) await new Promise((r) => setTimeout(r, 1)); } }, s), shot = (n) => p.screenshot({ path: `${out}/m-${n}.png` });
+await p.evaluate(() => { sim.run(false); sim.assault(); sim.view.setView('chase'); }); await run(11); await p.keyboard.press('KeyE'); await run(3);
+await p.evaluate(() => { const h = sim.ground.hero; h.x = 0; h.z = 60; h.yaw = 0; });
+const at = () => p.evaluate(() => { const h = sim.ground.hero; return [h.x, h.y, h.z, sim.hero.facing, h.life, sim.u.camera.fov].map((v) => +v.toFixed(2)); });
+for (const [k, n] of [['KeyA', 'left'], ['KeyD', 'right'], ['KeyS', 'back']]) { await p.keyboard.down(k); await run(0.8); await shot(n); await run(0.17); await shot(`${n}2`); console.log(n, await at()); await p.keyboard.up(k); await run(0.4); }
+// How fast hands and feet move against the body, m/s: a jerk would show as a leap.
+console.log('fastest limbs', await p.evaluate(() => {
+  const press = (k, on) => dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code: k })), r = sim.hero.who.rig, all = () => ['L', 'R'].flatMap((s) => [r.at(r.bones.leg[s].foot), r.at(r.bones.arm[s].hand)]).map((v) => v.applyAxisAngle({ x: 0, y: 1, z: 0 }, sim.hero.group.rotation.y)); let was = all(); const out = {};
+  for (const [name, keys] of [['left', ['KeyA']], ['flip right', ['KeyD']], ['ahead', ['KeyW']], ['back', ['KeyS']], ['run', ['KeyW', 'ShiftLeft']], ['jump', ['KeyW', 'Space']], ['shoot left', ['KeyA', 'KeyF']], ['shoot back', ['KeyS', 'KeyF']], ['stop', []]]) {
+    keys.forEach((k) => press(k, true)); let most = 0, which = 0; for (let i = 0; i < 90; i++) { sim.tick(1 / 60); const now = all(); now.forEach((v, j) => { const s = v.distanceTo(was[j]) * 60; if (s > most) { most = s; which = `${['foot L', 'hand L', 'foot R', 'hand R'][j]} at ${i}`; } }); was = now; } keys.forEach((k) => press(k, false)); out[name] = `${most.toFixed(1)} ${which}`;
+  } return out;
+})); await run(3);
+await p.mouse.move(640, 360); await p.mouse.down(); await p.keyboard.down('KeyA'); await run(0.7); await shot('fire-left'); console.log('shooting left', await at()); await p.keyboard.up('KeyA'); await p.mouse.up(); await run(1.6);
+await p.keyboard.down('KeyW'); await p.keyboard.down('ShiftLeft'); await run(0.9); await shot('run'); await p.keyboard.press('Space', { delay: 0 }); await p.keyboard.down('Space'); await run(0.05); await p.keyboard.up('Space'); await run(0.9); await shot('jump'); console.log('jump', await at()); await run(3); await p.keyboard.up('KeyW'); await p.keyboard.up('ShiftLeft'); console.log('down', await at());
+await p.evaluate(() => { const g = sim.ground, h = g.hero, f = g.walkers.find((w) => w.kind === 'foe') ?? g.walkers[0]; f.kind = 'foe'; f.life = 9; f.down = 0; h.x = 0; h.z = 80; f.x = 14; f.z = 30; f.y = 0; h.yaw = Math.atan2(h.x - f.x, h.z - f.z); h.pitch = -0.01; });
+await p.mouse.down({ button: 'right' }); await run(0.5); await p.evaluate(() => { const g = sim.ground, h = g.hero, f = g.walkers.find((w) => w.life > 8.5 && w.kind === 'foe'); if (f) h.yaw = Math.atan2(h.x - f.x, h.z - f.z); }); await run(0.03); await shot('scope'); console.log('scope', await at()); await p.mouse.down(); await run(0.1); console.log('scoped shots', await p.evaluate(() => [sim.ground.shots.filter((s) => s.power === 3).length, sim.ground.hero.shot])); await p.mouse.up(); await p.mouse.up({ button: 'right' }); await run(0.6); console.log('after', await at());
+const said = new Set(); for (let i = 0; i < 24; i++) { await run(1); said.add(await p.evaluate(() => document.querySelector('#voice').textContent)); } await shot('voice'); console.log([...said]); console.log('voices', await p.evaluate(() => speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en')).map((v) => `${v.name} ${v.localService}`)));
+console.log(errs.length ? [...new Set(errs)].join('\n') : 'no errors'); await b.close();

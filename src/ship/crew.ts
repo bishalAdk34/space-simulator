@@ -11,6 +11,18 @@ const HIPS = new Vector3(0, -0.655, 0.17), HEAD = new Vector3(0, -0.095, 0.085);
 /** What the pilot feels and does, ship axes: x right, y up, z back. */
 export interface Feel { /** How far the body is pushed about, metres. */ sway: Vector3; /** Turning, -1 to 1: nose up, left, roll left. */ turn: readonly number[]; /** Firing the guns now. */ fire: boolean; /** Something worth looking at, radians left and up. */ glance: { yaw: number; pitch: number } | null; /** A blow or strong shaking, 0 to 1. */ shake: number }
 
+/** Fetches a figure and gives it materials that write finished screen colours. Null if the file is not there. */
+export async function figure(file: string): Promise<Group | null> {
+  const r = await fetch(file, { method: 'HEAD' }).catch(() => null); if (!r?.ok || (r.headers.get('content-type') ?? '').includes('html')) return null;
+  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'), { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js');
+  const scene = (await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(file)).scene, made = new Map<unknown, MeshStandardMaterial>();
+  scene.traverse((o) => {
+    if (!(o instanceof Mesh)) return; const one = (m: MeshStandardMaterial) => made.get(m) ?? (made.set(m, plain(m)), made.get(m)!);
+    o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); o.castShadow = o.receiveShadow = true; if (o instanceof SkinnedMesh) o.frustumCulled = false;
+  });
+  return scene;
+}
+
 const ease = (t: number) => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c); };
 
 /** The pilot. Hands follow the real stick, lever and switches, so whatever moves the ship also moves the body. */
@@ -40,13 +52,7 @@ export class Crew {
   /** Looks for the pilot's model file and seats it. False if there is none or it cannot be posed; whoever sat there then stays. */
   async load({ file }: Pilot = PILOTS[0]): Promise<boolean> {
     this.wanted = file;
-    const r = await fetch(file, { method: 'HEAD' }).catch(() => null); if (!r?.ok || (r.headers.get('content-type') ?? '').includes('html')) return false;
-    const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'), { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js');
-    const scene = (await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(file)).scene, made = new Map<unknown, MeshStandardMaterial>();
-    scene.traverse((o) => {
-      if (!(o instanceof Mesh)) return; const one = (m: MeshStandardMaterial) => made.get(m) ?? (made.set(m, plain(m)), made.get(m)!);
-      o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); o.castShadow = o.receiveShadow = true; if (o instanceof SkinnedMesh) o.frustumCulled = false;
-    });
+    const scene = await figure(file); if (!scene) return false;
     if (this.wanted !== file) return true; // another was chosen meanwhile
     scene.traverse((o) => { if (o instanceof Bone && WITHOUT.test(o.name)) o.scale.setScalar(1e-3); });
     if (this.seat(scene)) return true;

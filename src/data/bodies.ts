@@ -1,11 +1,12 @@
 // Physical constants, one source comment per value.
 // PFS = NASA Planetary Fact Sheet: https://nssdc.gsfc.nasa.gov/planetary/factsheet/<name>fact.html
+import { ALL_GALAXIES, FAR } from './deep';
 import { STARS } from './destinations';
 
 export interface BodyData {
   id: string;
   name: string;
-  kind: 'star' | 'planet' | 'dwarf' | 'moon';
+  kind: 'star' | 'planet' | 'dwarf' | 'moon' | 'hole' | 'galaxy';
   parent?: string;
   /** km */ equatorialRadius: number;
   /** km */ polarRadius: number;
@@ -163,8 +164,10 @@ export const BODIES: readonly BodyData[] = [
   },
 ];
 
+/** Has no sunlit side: a star, a black hole or a galaxy. */
+export const sunless = (b: BodyData): boolean => b.kind === 'star' || b.kind === 'hole' || b.kind === 'galaxy';
 export const body = (id: string): BodyData => {
-  const b = BODIES.find((x) => x.id === id) ?? STARS.find((x) => x.id === id);
+  const b = BODIES.find((x) => x.id === id) ?? STARS.find((x) => x.id === id) ?? FAR.find((x) => x.id === id) ?? ALL_GALAXIES.find((x) => x.id === id);
   if (!b) throw new Error(`Unknown body: ${id}`);
   return b;
 };

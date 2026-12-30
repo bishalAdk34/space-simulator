@@ -26,6 +26,8 @@ import { LightMeter } from './meter';
 import { MoonSurface } from './moon';
 import { Heights, type HeightFile } from './terrain';
 import { milkyWay } from './sky';
+import { DeepSky } from './deep';
+import { Lens, type LensStar } from './hole';
 import { BodyPoints, StarField } from './stars';
 import { Glare, StarSurface, SunSurface } from './sun';
 import { FORMAT } from './tiles';
@@ -37,7 +39,7 @@ import { datum, type Depth, type Light, type Surface } from './surface';
 
 interface MapInfo { sizes: Record<string, number>; ext: string; meanLinear: V3; quiet?: number; /** Height of the bands an 8K map is cut into, and of the whole map. */ strip?: number; height?: number }
 export type Quality = 'low' | 'medium' | 'high';
-export const QUALITY = { low: { steps: 6, samples: 0, ratio: 1, anisotropy: 2 }, medium: { steps: 10, samples: 0, ratio: 1, anisotropy: 4 }, high: { steps: 20, samples: 4, ratio: 2, anisotropy: 8 } } as const;
+export const QUALITY = { low: { map: 512, march: 16, cube: 512, bend: 72, steps: 6, samples: 0, ratio: 1, anisotropy: 2 }, medium: { map: 1024, march: 24, cube: 1024, bend: 90, steps: 10, samples: 0, ratio: 1, anisotropy: 4 }, high: { map: 2048, march: 48, cube: 1024, bend: 120, steps: 20, samples: 4, ratio: 2, anisotropy: 8 } } as const;
 const FAR = 1e15; // km, about 100 light years
 const NEAR = 1e-4; // 10 cm
 const luma = (c: V3) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -49,6 +51,7 @@ export interface Overlay {
   light(l: { exposure: number; sun: V3; sunLux: V3; fill: V3; fillLux: V3 }): void;
   /** Set when the Sun has moved relative to the ship; cleared once shadows are redrawn. */ shadowsStale: boolean;
   /** Things close to the ship, lit in screen brightness: drawn after exposure has been judged, so they do not sway it. */ near: { scene: Scene; visible: boolean };
+  /** Set while the player is on foot outside. */ walker?: object | null;
 }
 
 export interface Seen { body: BodyData; rel: V3; distance: number; altitude: number; pixels: number }
@@ -79,6 +82,13 @@ export class Universe {
   /** 0 to 1: how far the sky is opened up while travelling, as if the eyes were fully used to the dark. */
   glowing = 0;
   private readonly uSky = { value: 1 };
+  /** How far the sky seen from the Sun still holds. */ private readonly uHome = { value: 1 };
+  /** Other galaxies, and what a black hole does to the sky. */ readonly far: DeepSky;
+  private readonly lens: Lens;
+  /** Builds what a trip to a black hole or galaxy needs while the jump charges, so that nothing stops when it comes into view. */
+  ready(): void { this.far.prepare(); const r = this.renderer, was = r.getRenderTarget(); r.setRenderTarget(this.target); void r.compileAsync(this.scene, this.camera).catch(() => undefined); r.setRenderTarget(was); }
+  private readonly skies: Object3D[];
+  /** The sky is being bent. */ private bent = false;
   private readonly shared = { uExposure: { value: 1 }, uPixel: { value: new Vector2() }, uMask: { value: null as Texture | null }, uMaskSize: { value: new Vector2(1, 1) } };
   readonly galaxy: Galaxy;
   /** Colour of each star's light, against the Sun's as white. */
@@ -121,10 +131,12 @@ export class Universe {
     this.depthMode = caps.reversedDepthBuffer ? 'reversed' : caps.logarithmicDepthBuffer ? 'log' : 'normal';
     this.linearFloat = this.renderer.extensions.has('OES_texture_float_linear');
     this.galaxy = new Galaxy(stars, names);
-    this.field = new StarField(stars, { ...this.shared, uExposure: this.uSky }, this.galaxy.taken);
+    this.field = new StarField(stars, { ...this.shared, uExposure: this.uSky }, this.galaxy.taken, undefined, this.uHome);
     this.pointBodies = new BodyPoints(BODIES.length + STARS.length, this.shared);
-    const back = milkyWay(this.upload(sky, false, 4), skyMax, this.uSky);
-    [back, this.field.backdrop, this.field.near, this.pointBodies.points].forEach((o, i) => { o.renderOrder = i; this.scene.add(o); });
+    const back = milkyWay(this.upload(sky, false, 4), skyMax, this.uSky, this.uHome);
+    this.skies = [back, this.field.backdrop, this.field.near, this.pointBodies.points]; this.skies.forEach((o, i) => { o.renderOrder = i; this.scene.add(o); });
+    this.far = new DeepSky(this.renderer, { size: QUALITY[quality].map, steps: QUALITY[quality].march }, { ...this.shared, uExposure: this.uSky }, (o, order) => { o.renderOrder = order; this.scene.add(o); }, (id) => this.whereabouts(id));
+    this.lens = new Lens(QUALITY[quality].cube, QUALITY[quality].bend); this.lens.mesh.renderOrder = 5; this.scene.add(this.lens.mesh);
     const sunColour = blackBody(5772);
     for (const s of STARS) {
       const c = blackBody(s.teff).map((v, i) => v / sunColour[i]) as unknown as V3, colour = mul(c, 1 / luma(c));
@@ -289,6 +301,10 @@ export class Universe {
   /** Flat ground near a place, and dry on a world with seas. */
   private flatFrom(g: Surface, d: V3): V3 { const land = g.body.id === 'earth' ? this.dryLand : null; return flatNear(d, datum(g.body).equator, (p) => g.heightAt(p), land ? (p) => land.at(p) : undefined); }
 
+  /** Height of the ground at any place, and the nearest flat ground to it: directions from the centre in the body's own axes. */
+  heightAt(id: string, d: V3): number { return this.globes.get(id)?.heightAt(d) ?? 0; }
+  flatAt(id: string, d: V3): V3 { const g = this.globes.get(id); return g?.heights ? this.flatFrom(g, d) : d; }
+
   /** Height that air counts from under the ship: hills stand up into it. */
   airFrom(id: string): number { return id === 'venus' ? -VENUS_CLOUDS : this.globes.get(id)?.level ?? 0; }
 
@@ -423,9 +439,11 @@ export class Universe {
   /** Draws the ship first, so that space hidden behind it can be skipped. */
   private drawCabin(): void {
     const o = this.overlay, r = this.renderer;
+    this.under = this.seen.some((s) => s.body.id === 'venus' && s.altitude < 0);
+    if (this.venus && !this.under) this.venus.visible = false;
     this.shared.uMask.value = o ? this.cabin.texture : this.blank;
     this.shared.uMaskSize.value.set(this.target.width, this.target.height);
-    if (!o) return;
+    if (!o) { this.lightMeter.indoors = 0; return; }
     if (o.camera.fov !== this.camera.fov || o.camera.aspect !== this.camera.aspect) { o.camera.fov = this.camera.fov; o.camera.aspect = this.camera.aspect; o.camera.updateProjectionMatrix(); }
     const [main, second] = this.lamps as [Seen, Seen];
     // Beside a double star, the other sun lights the shadows.
@@ -437,9 +455,10 @@ export class Universe {
       const far = Math.min(1, Math.sqrt(Math.max(0, 1 - (s.body.meanRadius / s.distance) ** 2)) / 0.34) ** 6, lux = whole * far + this.reflected(s.body, len(toSun), s.distance, 0) * Math.max(0, Math.cos(phase)) * (1 - far);
       if (lux > best) { const m = this.hue(s.body); best = lux; fill = unit(s.rel); fillLux = mul(m, lux / luma(m)); }
     }
+    const hole = this.bent ? this.far.hole! : null, { glow } = this.far, faint = glow.lux * (this.uSky.value / this.exposure);
+    if (hole?.body.gas) { const lux = 25 * Math.min(4, ((15 * hole.body.equatorialRadius) / hole.d) ** 2); if (lux > best) { best = lux; fill = unit(hole.rel); fillLux = mul([1.6, 0.9, 0.4], lux); } }
+    else if (this.far.deep > 0 && faint > best) { fill = glow.dir; fillLux = mul([1.05, 1, 0.9], faint); } // as in the same long exposure
     let sunLux = this.sunAt(this.position, main.body);
-    this.under = this.seen.some((s) => s.body.id === 'venus' && s.altitude < 0);
-    if (this.venus && !this.under) this.venus.visible = false;
     // Under a closed sky the light comes from above, not from the ground.
     const near = this.seen.reduce((a, b) => (b.altitude < a.altitude ? b : a));
     if (this.under || (near.body.id === 'titan' && near.altitude < 250)) {
@@ -482,8 +501,11 @@ export class Universe {
     if (this.manualExposure !== null) this.exposure = this.manualExposure;
     else this.exposure = dt === Infinity ? this.lightMeter.goal : adapt(this.exposure, this.lightMeter.goal, dt);
     this.shared.uExposure.value = this.exposure;
-    this.uSky.value = this.exposure * (Math.max(this.exposure, MAX_EXPOSURE * 4) / this.exposure) ** (this.glowing * (1 - this.daylight));
     this.shared.uPixel.value.set(pixel, this.target.height);
+    this.far.update(this.position, at(this.states.get('sun')!.position), pixel); this.uHome.value = this.far.home;
+    const hole = this.far.hole!, reach = Lens.near(hole.body, hole.d), { open } = this.far, wide = MAX_EXPOSURE * 4 * open; this.bent = reach.bends;
+    this.uSky.value = this.exposure * ((open < 1 ? wide : Math.max(this.exposure, wide)) / this.exposure) ** Math.max(this.glowing * (1 - this.daylight), this.far.deep, this.bent ? 1 : 0);
+    this.lightMeter.blind = this.bent || this.far.deep > 0.3;
     r.info.reset();
 
     const sun = at(this.states.get('sun')!.position);
@@ -495,7 +517,7 @@ export class Universe {
     this.lamps = this.seen.filter((s) => s.body.kind === 'star').sort((a, b) => this.shine(b.body, b.distance) - this.shine(a.body, a.distance)).slice(0, 2) as [Seen, Seen];
     const lamp = this.lamps[0].body, face = (b: BodyData) => b.id === 'sun' ? sunLuminance(b.equatorialRadius) : starLuminance(this.galaxy.absMag.get(b.id)!, b.equatorialRadius);
     this.lightMeter.face = face(lamp);
-    const discs: Seen[] = [];
+    const discs: Seen[] = [], bentStars: LensStar[] = [];
     for (const s of this.seen) {
       const g = this.globes.get(s.body.id);
       if (!g) continue;
@@ -506,6 +528,9 @@ export class Universe {
         const m = star ? this.tint.get(s.body.id)! : this.hue(s.body);
         points.push({ dir: mul(s.rel, 1 / s.distance), lux, colour: mul(m, 1 / luma(m)) });
         continue;
+      }
+      if (star && this.bent && s.distance > 3 * hole.d) { // bent along with the sky
+        g.visible = false; bentStars.push({ dir: mul(s.rel, 1 / s.distance), size: Math.asin(Math.min(1, s.body.equatorialRadius / s.distance)), light: mul(this.tint.get(s.body.id)!, Math.min(5e4, face(s.body) * this.exposure)) }); continue;
       }
       discs.push(s);
       if (s.pixels > 700) void this.load(s.body, '8k');
@@ -536,15 +561,23 @@ export class Universe {
     // Once the Sun leaves the frame, the window's edge shades the glass.
     const ndc = dir.clone().applyMatrix4(cam.projectionMatrix), off = dir.z >= 0 ? 9 : Math.max(Math.abs(ndc.x), Math.abs(ndc.y)), shown = Math.min(1, Math.max(0, (1.4 - off) / 0.4));
     this.glare.u.uLight.value.set(...(inside || !shown ? ([0, 0, 0] as V3) : mul(this.sunAt(this.position, s.body), shown)));
-    this.glare.mesh.visible = shown > 0 && !inside;
+    // A star behind a black hole is seen as a ring round it, so nothing glares from where it really is.
+    const behind = this.bent && s.distance > hole.d && angle(s.rel, hole.rel) < 1.5 * Math.sqrt((2 * hole.body.equatorialRadius * (s.distance - hole.d)) / (hole.d * s.distance));
+    this.glare.mesh.visible = shown > 0 && !inside && !behind;
     this.field.setObserver(mul(add(this.position.anchor, this.position.offset), 1 / PC_KM));
+    for (const o of this.skies) o.visible = true;
+    const beyond = [...this.skies, ...this.far.objects];
+    if (reach.ready) this.lens.gather(r, beyond, hole.body, this.uSky.value, this.clock.time, this.bent, [this.shared.uExposure, this.uSky], this.shared.uPixel);
+    this.lens.mesh.visible = this.bent;
+    if (this.bent) { this.lens.update(hole.body, hole.rel, this.uSky.value, this.clock.time, bentStars); for (const o of beyond) o.visible = false; }
+    if (this.lightMeter.blind && !this.overlay) this.lightMeter.goal = Math.min(MAX_EXPOSURE, 0.8 / this.shine(s.body, s.distance)); // nothing to judge by: as for a grey card in this light
 
     this.drawCabin();
     r.setRenderTarget(this.target);
     r.clear();
     r.render(this.scene, cam);
     if (this.overlay) r.render(this.overlay.glass, this.overlay.camera);
-    this.lightMeter.update(r, this.exposure, dt === Infinity);
+    this.lightMeter.outside = !!this.overlay?.walker; this.lightMeter.update(r, this.exposure, dt === Infinity);
     if (this.overlay?.near.visible) { r.setRenderTarget(this.target); r.clearDepth(); r.render(this.overlay.near.scene, this.overlay.camera); }
     r.setRenderTarget(null);
     r.render(this.output, cam);

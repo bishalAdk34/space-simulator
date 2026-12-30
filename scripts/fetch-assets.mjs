@@ -66,3 +66,4 @@ async function downloadAll() {
 
 if (!process.argv.includes('--convert-only')) await downloadAll();
 if (!process.argv.includes('--download-only')) await (await import('./convert.mjs')).convertAll();
+if (!process.argv.includes('--download-only')) await import('./galaxies.mjs').catch((e) => console.warn(`  ${e.message}`)); // the game runs without these

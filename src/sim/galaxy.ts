@@ -1,8 +1,9 @@
-import { STARS, PAIRS, type StarBody, type Visual } from '../data/destinations';
+import { STARS, PAIRS, type Visual } from '../data/destinations';
+import { ALL_GALAXIES, HOLES } from '../data/deep';
 import type { BodyData } from '../data/bodies';
 import { BODIES } from '../data/bodies';
 import { starPosition, type StarCatalogue, type StarName } from '../data/stars';
-import { add, cross, len, mul, sub, unit, type V3 } from '../math/vec';
+import { add, cross, fromRaDec, len, mul, sub, unit, type V3 } from '../math/vec';
 import type { Clock } from './clock';
 import type { BodyState } from './ephemeris';
 import { at, relative, SOL, type Position } from './position';
@@ -30,8 +31,12 @@ export class Galaxy {
   /** Catalogue rows drawn here as real bodies, so not drawn again as points. */
   readonly taken: number[] = [];
 
+  private readonly homes = new Map<string, System>();
+
   constructor(cat: StarCatalogue, names: StarName[]) {
     this.systems.set('sol', { id: 'sol', anchor: SOL, bodies: BODIES, fixed: new Map(), parsecs: 0 });
+    // Black holes come first: the stars round them count from where they are.
+    for (const h of [...HOLES, ...ALL_GALAXIES]) this.systems.set(h.system, { id: h.system, anchor: mul(fromRaDec(h.sky[0], h.sky[1]), h.sky[2] * PC_KM), bodies: [h, ...STARS.filter((x) => x.system === h.system)], fixed: new Map([[h.id, [0, 0, 0] as V3]]), parsecs: h.sky[2] });
     for (const s of STARS) {
       let place: V3 | null = null;
       if (s.hip) {
@@ -43,9 +48,10 @@ export class Galaxy {
       if (!sys) this.systems.set(s.system, (sys = { id: s.system, anchor: mul(place!, PC_KM), bodies: STARS.filter((x) => x.system === s.system), fixed: new Map(), parsecs: len(place!) }));
       sys.fixed.set(s.id, place ? sub(mul(place, PC_KM), sys.anchor) : [0, 0, 0]);
     }
+    for (const s of this.systems.values()) for (const b of s.bodies) this.homes.set(b.id, s);
   }
 
-  of(id: string): System { return this.systems.get((STARS.find((s) => s.id === id) as StarBody | undefined)?.system ?? 'sol')!; }
+  of(id: string): System { return this.homes.get(id) ?? this.systems.get('sol')!; }
   at(anchor: V3): System { for (const s of this.systems.values()) if (s.anchor === anchor) return s; throw new Error('Unknown star system'); }
 
   /** Stars of one system at a moment, km from its anchor. Their tilt and spin are unknown or unmapped, so their axes are only a frame to draw in. */

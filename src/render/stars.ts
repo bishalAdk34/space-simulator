@@ -9,7 +9,7 @@ import { MAG0_LUX, temperatureFromBV } from '../sim/photometry';
 const vertex = /* glsl */ `
   uniform vec3 uHi, uLo;
   uniform vec2 uPixel; // tangent of one pixel, drawing buffer height
-  uniform float uExposure;
+  uniform float uExposure, uFade;
   attribute vec3 aColour;
   attribute float aLight;
   varying vec3 vLight;
@@ -28,6 +28,7 @@ const vertex = /* glsl */ `
       float lux = aLight;
       vec3 dir = position;
     #endif
+    lux *= uFade;
     vec3 v = (viewMatrix * vec4(dir, 0.0)).xyz;
     float c = -v.z;
     // Light per pixel divided by the pixel's solid angle gives luminance.
@@ -53,7 +54,7 @@ export interface PointUniforms { uExposure: { value: number }; uPixel: { value: 
 function points(geometry: BufferGeometry, mode: number, shared: PointUniforms, extra = {}): Points {
   const p = new Points(geometry, new ShaderMaterial({
     vertexShader: vertex, fragmentShader: fragment, defines: { MODE: mode },
-    uniforms: { ...shared, uHi: { value: new Vector3() }, uLo: { value: new Vector3() }, ...extra },
+    uniforms: { ...shared, uHi: { value: new Vector3() }, uLo: { value: new Vector3() }, uFade: { value: 1 }, ...extra },
     blending: AdditiveBlending, transparent: true, depthTest: false, depthWrite: false,
   }));
   p.frustumCulled = false;
@@ -66,7 +67,7 @@ export class StarField {
   private readonly hi = new Vector3();
   private readonly lo = new Vector3();
 
-  constructor(c: StarCatalogue, shared: PointUniforms, taken: readonly number[] = []) {
+  constructor(c: StarCatalogue, shared: PointUniforms, taken: readonly number[] = [], /** 1 shows all, 0 none. */ fade = { value: 1 }, homely = { value: 1 }) {
     const colour = new Float32Array(c.total * 3), cache = new Map<number, V3>();
     for (let i = 0; i < c.total; i++) {
       // Stars without a measured colour are left white rather than guessed.
@@ -80,8 +81,8 @@ export class StarField {
       .setAttribute('position', new BufferAttribute(c.position.slice(a * 3, b * 3), 3))
       .setAttribute('aColour', new BufferAttribute(colour.slice(a * 3, b * 3), 3))
       .setAttribute('aLight', new BufferAttribute(light.slice(a, b), 1));
-    this.near = points(slice(0, c.real), 0, shared, { uHi: { value: this.hi }, uLo: { value: this.lo } });
-    this.backdrop = points(slice(c.real, c.total), 1, shared);
+    this.near = points(slice(0, c.real), 0, shared, { uHi: { value: this.hi }, uLo: { value: this.lo }, uFade: fade });
+    this.backdrop = points(slice(c.real, c.total), 1, shared, { uFade: homely }); // only right near the Sun
   }
 
   /** Ship position in parsecs. Split in two so nearby stars hold still while the ship moves a few km. */
